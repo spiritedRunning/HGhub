@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { Page } from "./protocol";
 import { pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
+import { peekStaleMetadata } from "./metadataCache";
+
+const CACHEABLE = new Set(['catalog.list', 'home.getSections', 'home.listSection']);
 
 /** Append by opaque ID; consumed cursors belong to one query, including under StrictMode. */
 export function usePagedPlugin<T extends { id: string }>({ plugin, method, args = {}, limit = 40, enabled = true }: {
@@ -11,12 +14,13 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
   const current = useRef<Page<T> | null>(null), failed = useRef<string | undefined>(undefined);
   const [page, setPage] = useState<Page<T> | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [warning, setWarning] = useState("");
   const key = JSON.stringify([plugin.meta.id, plugin.revision, method, args, limit, enabled]);
-  const load = async (cursor?: string, refresh = false) => {
+  const load = async (cursor?: string, refresh = false, silent = false) => {
     if (!enabled || lock.current || cursor !== undefined && consumed.current.has(cursor)) return;
     lock.current = true; const n = epoch.current;
-    failed.current = cursor; setBusy(true); setError(""); setWarning("");
+    failed.current = cursor;
+    if (!silent) { setBusy(true); setError(""); setWarning(""); }
     try {
-      const result = ['catalog.list', 'home.getSections', 'home.listSection'].includes(method)
+      const result = CACHEABLE.has(method)
         ? await request.read<Page<T>>(plugin, method, { ...args, cursor, limit }, refresh)
         : await request<Page<T>>("call", { id: plugin.meta.id, method, args: { ...args, cursor, limit } });
       if (n !== epoch.current) return;
@@ -26,13 +30,26 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
       const repeated = result.next !== undefined && result.next !== null && consumed.current.has(result.next);
       if (repeated) setWarning("来源返回了重复分页游标，已停止继续加载。");
       current.current = { ...result, items, next: repeated ? null : result.next }; setPage(current.current);
-    } catch (e) { if (n === epoch.current && (e as { code?: string }).code !== "CANCELLED") setError(pluginError(e)); }
-    finally { if (n === epoch.current) { lock.current = false; setBusy(false); } }
+      if (silent) setError("");
+    } catch (e) {
+      if (n === epoch.current && (e as { code?: string }).code !== "CANCELLED" && (!silent || !current.current)) {
+        setError(pluginError(e));
+      }
+    } finally { if (n === epoch.current) { lock.current = false; setBusy(false); } }
   };
   useEffect(() => {
     epoch.current++; lock.current = false; consumed.current.clear(); current.current = null;
-    setPage(null); setError(""); setWarning(""); setBusy(false);
-    if (enabled) void load();
+    setError(""); setWarning(""); setBusy(false);
+    if (!enabled) { setPage(null); return; }
+    const cached = CACHEABLE.has(method) ? peekStaleMetadata<Page<T>>(plugin, method, { ...args, cursor: undefined, limit }) : undefined;
+    if (cached) {
+      current.current = cached.value;
+      setPage(cached.value);
+      if (cached.isStale) void load(undefined, true, true);
+    } else {
+      setPage(null);
+      void load();
+    }
     return () => { epoch.current++; lock.current = false; request.cancelAll(); };
   }, [key, request]);
   return { page, busy, error, warning, refresh: () => load(undefined, true), retry: () => load(failed.current, true), more: () => load(current.current?.next || undefined) };

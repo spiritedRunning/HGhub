@@ -1,6 +1,7 @@
 import ProxySettings from "./ProxySettings";
+import yellowfruitConf from "./yellowfruit.conf?raw";
 import { playbackSources, SourcePicker } from "./ImmersiveHome";
-import { IBack, IChevR, IGrid, ISettings, IMoon, ISun, IVolMute, IPlayF, IRefresh, ILockF, IHeart, IInfo, IPhone } from "../icons";
+import { IBack, IChevR, IGrid, ISettings, IMoon, ISun, IVolMute, IPlayF, IRefresh, ILockF, IInfo, ILink, IPhone } from "../icons";
 import type { ReactNode } from "react";
 import { Toggle } from "../components/ui";
 import { useEffect, useRef, useState } from "react";
@@ -10,37 +11,31 @@ import { useStore, type Tab } from "../store";
 import { APP_VERSION, isMobile } from "../environment";
 import { useHost } from "./HostContext";
 import { BrowseFrame, Notice } from "./BrowsePages";
-import { pluginError } from "./client";
+import { pluginCommand, pluginError } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
 import type { UpdatePolicy } from "./updateClient";
 export default function ApplicationSettings({ onBack }: { onBack: () => void }) {
   const app = useStore(), host = useHost(), [error, setError] = useState("");
   const [picker, setPicker] = useState(false);
   const available = playbackSources(host.sources), selected = available.filter(p => host.prefs.homeIds.includes(p.meta.id));
-  const request = usePluginRequests(), [resolverPrefs, setResolverPrefs] = useState<Record<string, string>>({}), [clearing, setClearing] = useState(false);
-  useEffect(() => { let live = true; void request<Record<string, string>>("resolver.preferences.get").then(p => { if (live) setResolverPrefs(p); }).catch(e => { if (live) setError(pluginError(e)); }); return () => { live = false; }; }, [request]);
-  const clearResolver = async (site?: string) => {
-    setClearing(true); setError("");
-    try {
-      await request(site ? "resolver.preferences.set" : "resolver.preferences.clear", site ? { host: site, pluginId: null } : {});
-      setResolverPrefs(await request<Record<string, string>>("resolver.preferences.get"));
-    } catch (error) { setError(pluginError(error)); } finally { setClearing(false); }
-  };
+  const request = usePluginRequests(), [clearing, setClearing] = useState(false);
   const updatePolicy = async (changes: Partial<UpdatePolicy>) => {
     setClearing(true); setError("");
     try { await request("updates.policy.set", { ...host.updates.policy, ...changes }); await host.refreshUpdates(); }
     catch (e) { setError(pluginError(e)); } finally { setClearing(false); }
   };
   return <div className={"absolute inset-0 bg-bg flex flex-col legacy-settings refined-page"+(isMobile?" refined-mobile":"")}>
-    <div className="shrink-0 relative overflow-hidden bg-s1" style={{paddingTop:"var(--sat, 0px)"}}>
-      <div className="absolute inset-0 pointer-events-none" style={{background:"radial-gradient(90% 120% at 100% 0%, var(--p-pc) 0%, transparent 60%)",opacity:.32}}/>
-      <div className="relative px-3 pt-2 pb-4"><button onClick={onBack} aria-label="返回" className="w-10 h-10 rounded-full flex items-center justify-center text-on hover:bg-s3 pressable"><IBack size={20}/></button>
-        <div className="px-2 mt-1"><div className="flex items-center gap-2"><span className="w-9 h-9 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center"><ISettings size={20}/></span><h1 className="text-[24px] font-bold tracking-wide text-on">设置</h1></div><p className="text-[11px] text-mut mt-1">外观 · 播放 · 插件 · 本地数据</p></div>
+    <div className="shrink-0 bg-s1">
+      <div aria-hidden="true"/>
+      <div style={{display:"flex",alignItems:"center",gap:8,paddingTop:"calc(var(--sat, 0px) + 8px)",paddingBottom:10,paddingLeft:12,paddingRight:16}}>
+        <button onClick={onBack} aria-label="返回" className="w-9 h-9 rounded-full flex items-center justify-center text-on hover:bg-s3 shrink-0 pressable" style={{marginRight:0}}><IBack size={20}/></button>
+        <span className="w-7 h-7 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center shrink-0"><ISettings size={15}/></span>
+        <h1 className="text-[17px] font-semibold tracking-wide text-on leading-none" style={{fontSize:17}}>设置</h1>
       </div>
     </div>
     <div className="flex-1 min-h-0 scroll-y px-4 pt-1 pb-10"><div className="refined-settings-grid"><Notice error={error||app.error}/><div className="refined-settings-column">
       <Section title="外观"><Setting icon={app.theme==="dark"?<IMoon size={16}/>:<ISun size={16}/>} title="外观" description="切换应用的深色与浅色外观"><select className="settings-select" aria-label="外观" value={app.themePref} onChange={e=>app.setTheme(e.target.value as "dark"|"light"|"system")}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></Setting>
-        <Setting icon={<IGrid size={16}/>} title="每行卡片数"><select className="settings-select" aria-label="每行卡片数" value={app.cardColumns} onChange={e=>app.setCardColumns(Number(e.target.value))}><option value={0}>自动</option>{[4,5,6,7,8].map(n=><option value={n} key={n}>{n}</option>)}</select></Setting>
+        <Setting icon={<IGrid size={16}/>} title="每行卡片数" description={isMobile?"自动时按当前屏幕宽度自适应（手机竖屏约 3 个）":"自动时按窗口宽度自适应"}><select className="settings-select" aria-label="每行卡片数" value={app.cardColumns} onChange={e=>app.setCardColumns(Number(e.target.value))}><option value={0}>自动</option>{[3,4,5,6,7,8,9,10,11,12].map(n=><option value={n} key={n}>{n}</option>)}</select></Setting>
         <Setting icon={<IGrid size={16}/>} title="启动后打开"><select className="settings-select" aria-label="启动后打开" value={app.startPage} onChange={e=>app.setStartPage(e.target.value as Tab)}><option value="home">首页</option><option value="search">搜索</option><option value="category">分类</option><option value="profile">我的</option></select></Setting>
         {isMobile&&<Setting icon={<IPhone size={16}/>} title="底部导航显示图标" description="关闭时仅显示文字"><Toggle label="底部导航显示图标" on={app.tabIcons} onChange={app.setTabIcons}/></Setting>}
       </Section>
@@ -56,16 +51,60 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
         <Setting icon={<IGrid size={16}/>} title="自动安装插件更新" description="在当前播放结束后安装更高版本"><Toggle label="自动安装插件更新" on={host.updates.policy.autoInstall} disabled={clearing} onChange={autoInstall=>void updatePolicy({autoInstall})}/></Setting>
         <Setting icon={<ILockF size={16}/>} title="内容范围"><select className="settings-select" aria-label="内容范围" value={host.prefs.mature ? "complete" : "standard"} onChange={event=>host.setPrefs({mature:event.target.value === "complete"})}><option value="standard">标准</option><option value="complete">完整</option></select></Setting>
       </Section>
-      </div><div className="refined-settings-column"><Section title="本地数据"><Setting icon={<IHeart size={16}/>} title="我的片库" description={`${host.library.filter(e=>e.favorite).length} 部收藏 · ${host.library.filter(e=>e.lastProgress).length} 条观看记录`}/>
-        <details className="px-3.5 py-3 hpp-resolver-preferences" aria-label="解析器站点偏好"><summary className="text-[12.5px] cursor-pointer">解析器站点偏好</summary><div className="mt-3 text-xs text-mut">
-          {Object.entries(resolverPrefs).map(([site,id])=><div className="flex gap-2 py-2" key={site}><span className="flex-1 break-all">{site} · {host.plugins.find(p=>p.meta.id===id)?.meta.name||id}</span><button aria-label={`忘记 ${site} 的解析器`} disabled={clearing} onClick={()=>void clearResolver(site)}>忘记</button></div>)}
-          {!Object.keys(resolverPrefs).length&&<p>暂无记住的站点。</p>}<button className="mt-3 text-primary" disabled={clearing||!Object.keys(resolverPrefs).length} onClick={()=>void clearResolver()}>清空解析器偏好</button>
-        </div></details>
-      </Section>
-      <Section title="网络"><ProxySettings/><Setting icon={<ILockF size={16}/>} title="严格安全模式" description="用于插件与媒体请求。自建服务需要访问局域网时可关闭。"><Toggle label="严格安全模式" on={app.strictSecurity} disabled={!app.strictSecurityReady||app.securityPending} onChange={on=>void app.setStrictSecurity(on).catch(e=>setError(pluginError(e)))}/></Setting></Section>
-      <Section title="关于"><Setting icon={<IInfo size={16}/>} title={`HGhub ${APP_VERSION}`} description="由用户自行导入内容源与解析器的插件视频播放器"/><AppUpdateSetting/></Section>
+      </div><div className="refined-settings-column">
+      <Section title="网络"><ProxySettings/><ProxyConfSetting/><Setting icon={<ILockF size={16}/>} title="严格安全模式" description="用于插件与媒体请求。自建服务需要访问局域网时可关闭。"><Toggle label="严格安全模式" on={app.strictSecurity} disabled={!app.strictSecurityReady||app.securityPending} onChange={on=>void app.setStrictSecurity(on).catch(e=>setError(pluginError(e)))}/></Setting></Section>
+      <Section title="关于"><Setting icon={<IInfo size={16}/>} title={`YellowFruit ${APP_VERSION}`} description="由用户自行导入内容源与解析器的插件视频播放器"/><AppUpdateSetting/></Section>
     </div></div></div>
     {picker&&<SourcePicker plugins={available} close={()=>setPicker(false)} manage={()=>app.push({kind:"plugins"})}/>}
+  </div>;
+}
+
+function ProxyConfSetting() {
+  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState("");
+  const downloadConf = async () => {
+    setStatus("");
+    try {
+      const { url } = await pluginCommand<{ url: string }>("proxy.conf.url");
+      await invoke("open_external_media", { url });
+      setStatus("已交由系统浏览器下载 yellowfruit.conf，下载后可直接导入 Shadowrocket");
+      return;
+    } catch {
+      /* fallback to browser download below */
+    }
+    try {
+      const blob = new Blob([yellowfruitConf], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "yellowfruit.conf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus("已触发下载 yellowfruit.conf");
+    } catch {
+      setStatus("下载受限，请点右侧「复制」后粘贴保存");
+    }
+  };
+  const copyConf = async () => {
+    try {
+      await navigator.clipboard.writeText(yellowfruitConf);
+      setCopied(true);
+      setStatus("已复制到剪贴板，可在 Shadowrocket 中新建配置粘贴");
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setStatus("复制失败，请检查剪贴板权限");
+    }
+  };
+  return <div>
+    <Setting icon={<ILink size={16}/>} title="分流规则设置" description="yellowfruit.conf · Shadowrocket 分流">
+      <div className="flex items-center gap-1.5">
+        <button type="button" onClick={() => void downloadConf()} className="px-2.5 py-1.5 rounded-lg bg-primary text-on-primary text-[11.5px] font-medium pressable">下载</button>
+        <button type="button" onClick={() => void copyConf()} className="px-2.5 py-1.5 rounded-lg bg-s3 text-on text-[11.5px] pressable">{copied ? "已复制" : "复制"}</button>
+      </div>
+    </Setting>
+    {status && <p className="text-[11px] text-primary pb-2.5 pl-14 pr-3.5">{status}</p>}
   </div>;
 }
 

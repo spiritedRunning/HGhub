@@ -156,16 +156,24 @@ pub fn get() -> Value {
     json!({"mode":config.mode.as_str(),"url":config.url})
 }
 
+pub(crate) fn effective(config: &Config) -> Option<String> {
+    match config.mode {
+        Mode::Off => None,
+        Mode::Custom => Some(config.url.clone()),
+        Mode::System => std::env::var("HGHUB_PROXY")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(platform_proxy),
+    }
+}
+
 /// Construct a route per request so changes apply to existing provider instances.
 /// Reqwest handles Windows/macOS fixed proxies, environment variables and NO_PROXY.
 pub(crate) fn configure(builder: reqwest::ClientBuilder, config: &Config) -> Result<reqwest::ClientBuilder, String> {
-    let explicit = match config.mode {
-        Mode::Off => return Ok(builder.no_proxy()),
-        Mode::Custom => Some(config.url.clone()),
-        Mode::System => std::env::var("HGHUB_PROXY").ok().filter(|s| !s.trim().is_empty())
-            .or_else(platform_proxy),
-    };
-    match explicit {
+    if config.mode == Mode::Off {
+        return Ok(builder.no_proxy());
+    }
+    match effective(config) {
         Some(url) => Ok(builder.no_proxy().proxy(reqwest::Proxy::all(url).map_err(|_| "代理配置无效")?)),
         None => Ok(builder),
     }
@@ -252,7 +260,70 @@ fn platform_proxy() -> Option<String> {
     None
 }
 
-#[cfg(not(any(target_os = "android", target_os = "linux")))]
+#[cfg(target_os = "ios")]
+fn platform_proxy() -> Option<String> {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+
+    #[link(name = "CFNetwork", kind = "framework")]
+    extern "C" {
+        fn CFNetworkCopySystemProxySettings() -> CFDictionaryRef;
+    }
+
+    let raw = unsafe { CFNetworkCopySystemProxySettings() };
+    if raw.is_null() {
+        return None;
+    }
+    let dict: CFDictionary<CFString, CFType> = unsafe { TCFType::wrap_under_create_rule(raw) };
+
+    let get_int = |key: &str| -> Option<i64> {
+        let k = CFString::new(key);
+        dict.find(&k)?.downcast::<CFNumber>()?.to_i64()
+    };
+    let get_str = |key: &str| -> Option<String> {
+        let k = CFString::new(key);
+        let s = dict.find(&k)?.downcast::<CFString>()?.to_string();
+        (!s.trim().is_empty()).then_some(s)
+    };
+    let fmt_proxy = |scheme: &str, host: String, port: i64| -> Option<String> {
+        if !(1..=65535).contains(&port) {
+            return None;
+        }
+        let host = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host
+        };
+        Some(format!("{scheme}://{host}:{port}"))
+    };
+
+    if get_int("HTTPEnable").unwrap_or(0) != 0 {
+        if let (Some(h), Some(p)) = (get_str("HTTPProxy"), get_int("HTTPPort")) {
+            if let Some(u) = fmt_proxy("http", h, p) {
+                return Some(u);
+            }
+        }
+    }
+    if get_int("HTTPSEnable").unwrap_or(0) != 0 {
+        if let (Some(h), Some(p)) = (get_str("HTTPSProxy"), get_int("HTTPSPort")) {
+            if let Some(u) = fmt_proxy("http", h, p) {
+                return Some(u);
+            }
+        }
+    }
+    if get_int("SOCKSEnable").unwrap_or(0) != 0 {
+        if let (Some(h), Some(p)) = (get_str("SOCKSProxy"), get_int("SOCKSPort")) {
+            if let Some(u) = fmt_proxy("socks5h", h, p) {
+                return Some(u);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "ios")))]
 fn platform_proxy() -> Option<String> { None }
 
 pub(crate) fn connection_error(error: &reqwest::Error) -> &'static str {
@@ -268,10 +339,20 @@ pub async fn probe(mode: &str, url: &str, target: &str) -> Result<Value, String>
     let mut target = crate::network_policy::parse_target_with_mode(target, strict)?;
     let started = std::time::Instant::now();
     let result = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        let via_proxy = effective(&config).is_some();
         for hop in 0..=5 {
-            let addrs = crate::network_policy::resolve_target(&target, strict).await?;
-            let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(std::time::Duration::from_secs(8)).resolve_to_addrs(target.host_str().unwrap(), &addrs);
+            let mut builder = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(std::time::Duration::from_secs(8));
+            if !(via_proxy && matches!(target.host(), Some(url::Host::Domain(_)))) {
+                match crate::network_policy::resolve_target(&target, strict).await {
+                    Ok(addrs) => {
+                        builder = builder.resolve_to_addrs(target.host_str().unwrap(), &addrs);
+                    }
+                    Err(_) if config.mode != Mode::Off && matches!(target.host(), Some(url::Host::Domain(_))) => {}
+                    Err(e) => return Err(e),
+                }
+            }
             let client = configure(builder, &config)?.build().map_err(|_| "无法创建 HTTP 客户端")?;
             let response = client.get(target.clone()).send().await.map_err(|e| connection_error(&e))?;
             if response.status().is_redirection() && hop < 5 {

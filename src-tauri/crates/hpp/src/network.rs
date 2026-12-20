@@ -700,11 +700,15 @@ impl Network {
                     .ok_or_else(|| PluginError::invalid("不支持该字符集"))?;
                 let (text, _, _) = enc.decode(&resp.bytes);
                 if v["responseType"] == "json" {
-                    Transfer::from_json(serde_json::from_str(&text).map_err(|_| {
-                        let mut error = PluginError::new("UPSTREAM_CHANGED", "响应不是合法 JSON");
-                        error.details = Some(json!({"status":meta["status"]}));
-                        error
-                    })?)
+                    match serde_json::from_str(&text) {
+                        Ok(parsed) => Transfer::from_json(parsed),
+                        Err(_) if !resp.status.is_success() => Transfer::String(text.into_owned()),
+                        Err(_) => {
+                            let mut error = PluginError::new("UPSTREAM_CHANGED", "响应不是合法 JSON");
+                            error.details = Some(json!({"status":meta["status"]}));
+                            return Err(error);
+                        }
+                    }
                 } else {
                     Transfer::String(text.into_owned())
                 }

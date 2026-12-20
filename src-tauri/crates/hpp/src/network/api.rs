@@ -233,6 +233,7 @@ impl Network {
         max: usize,
         cancel: &CancellationToken,
     ) -> Result<Arc<BufferedResponse>> {
+        let cookie_len = outgoing.headers.get("cookie").map(|v| v.len()).unwrap_or(0);
         let mut response = self.send(outgoing, Queue::Api, cancel).await?;
         let mut bytes = Vec::new();
         if !follow || !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
@@ -245,6 +246,36 @@ impl Network {
                 }
                 bytes.extend_from_slice(&chunk);
             }
+        }
+        if response.status().as_u16() >= 400 {
+            let srv = response
+                .headers()
+                .get("server")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let ray = response
+                .headers()
+                .get("cf-ray")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let remote = response
+                .remote_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_default();
+            let snippet: String = String::from_utf8_lossy(&bytes[..bytes.len().min(180)])
+                .chars()
+                .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+                .collect();
+            crate::diag_log(&format!(
+                "api_http {} srv={} ray={} remote={} cookie_len={} url={} body={}",
+                response.status().as_u16(),
+                srv,
+                ray,
+                remote,
+                cookie_len,
+                response.url(),
+                snippet
+            ));
         }
         Ok(Arc::new(BufferedResponse {
             status: response.status(),

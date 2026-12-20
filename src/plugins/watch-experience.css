@@ -98,6 +98,7 @@
 .hg-section-title span{font-size:12px;color:var(--p-mut)}
 .hg-episode-picker .hpp-playlists{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .hg-episode-picker .hpp-playlists button{background:var(--p-s3);border-radius:8px;padding:8px 12px;font-size:12px}
+.hg-episode-picker .hpp-playlists button.selected{background:color-mix(in srgb,var(--p-primary) 14%,transparent);color:var(--p-primary);font-weight:600}
 .hg-episode-ranges{display:flex;gap:8px;overflow:auto;margin:0 0 14px;scrollbar-width:none}
 .hg-episode-ranges button{flex:1;min-width:72px;white-space:nowrap;padding:8px;font-size:13px;color:var(--p-mut);background:none}
 .hg-episode-ranges button[aria-pressed=true]{color:var(--p-on);font-weight:700}
