@@ -109,6 +109,59 @@ pub async fn hpp_manage(
                     manager
                 }
             };
+            const BUILTIN_PLUGINS: &[(&str, &str, &str)] = &[
+                (
+                    ".builtin-huangguo-1.0.2",
+                    "builtin://huanguo-source.js",
+                    include_str!("../builtin-plugins/huanguo-source.js"),
+                ),
+                (
+                    ".builtin-hanime-1.0.10",
+                    "builtin://hanime.js",
+                    include_str!("../builtin-plugins/hanime.js"),
+                ),
+                (
+                    ".builtin-hanime-javchu-1.0.1",
+                    "builtin://hanime-javchu.js",
+                    include_str!("../builtin-plugins/hanime-javchu.js"),
+                ),
+                (
+                    ".builtin-koreatv-1.0.7",
+                    "builtin://koreatv.js",
+                    include_str!("../builtin-plugins/koreatv.js"),
+                ),
+                (
+                    ".builtin-hanxiaoquan-1.0.2",
+                    "builtin://hanxiaoquan.js",
+                    include_str!("../builtin-plugins/hanxiaoquan.js"),
+                ),
+                (
+                    ".builtin-hanjutv-1.0.6",
+                    "builtin://hanjutv.js",
+                    include_str!("../builtin-plugins/hanjutv.js"),
+                ),
+            ];
+            for (marker_name, source, code) in BUILTIN_PLUGINS {
+                let marker = host.dir.join(marker_name);
+                if !marker.exists() {
+                    match manager
+                        .import_code_mode(
+                            (*code).to_string(),
+                            Some((*source).to_string()),
+                            false,
+                            false,
+                        )
+                        .await
+                    {
+                        Ok(_) => {
+                            let _ = std::fs::write(&marker, b"1.0.1");
+                        }
+                        Err(err) => {
+                            eprintln!("failed to preinstall builtin plugin {source}: {err:?}");
+                        }
+                    }
+                }
+            }
             Ok::<_, hghub_hpp::PluginError>(Arc::new(manager))
         })
         .await?;

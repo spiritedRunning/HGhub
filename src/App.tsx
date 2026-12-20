@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore, type Tab } from "./store";
-import { isMobile } from "./environment";
+import { isMobile, isTablet } from "./environment";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
 import Plugins from "./pages/Plugins";
@@ -26,11 +26,14 @@ import { addPluginListener, invoke } from "@tauri-apps/api/core";
 export default function App() { return <HostProvider><Application/></HostProvider>; }
 function Application() {
   const app=useStore(),host=useHost(),[collapsed,setCollapsed]=useState(false),top=app.stack[app.stack.length-1];
+  const [visitedTabs,setVisitedTabs]=useState<Record<string,boolean>>(()=>({[app.tab]:true}));
+  useEffect(()=>{setVisitedTabs(prev=>prev[app.tab]?prev:{...prev,[app.tab]:true});},[app.tab]);
   const backRef=useRef(()=>{});
   backRef.current=()=>{if(runBack(10))return;if(app.fs){app.setFs(false);return;}if(document.fullscreenElement){void document.exitFullscreen();return;}if(runBack())return;if(app.stack.length)app.pop();else if(app.tab!=="home")app.setTab("home");else void invoke("plugin:app|exit",{code:0}).catch(()=>{});};
   useEffect(()=>{if(app.platform!=="android")return;let disposed=false;let listener:{unregister:()=>Promise<void>}|undefined;void addPluginListener("app","back-button",()=>backRef.current()).then(l=>{if(disposed)void l.unregister();else listener=l;}).catch(()=>{});return()=>{disposed=true;void listener?.unregister();};},[app.platform]);
   const manage=(focusId?:string)=>{host.clearAuth();app.push({kind:"plugins",focusId});};
   const open=(pluginId:string,mediaId:string)=>app.push({kind:"media",pluginId,mediaId});
+  useEffect(()=>{if(!top&&app.tab==="category")window.dispatchEvent(new CustomEvent("hpp.retryBroken"));},[app.tab,top]);
   useEffect(()=>{const fn=(e:KeyboardEvent)=>{
     const target=e.target as HTMLElement;
     if(e.defaultPrevented||document.querySelector("dialog[open]")||target.closest("input,textarea,select,[contenteditable=true],[role=dialog]"))return;
@@ -38,13 +41,15 @@ function Application() {
     else if(e.key==="/"){e.preventDefault();app.setTab("search");}
     else if(!e.repeat&&["1","2","3","4"].includes(e.key))app.setTab((["home","search","category","profile"] as Tab[])[Number(e.key)-1]);
   };window.addEventListener("keydown",fn);return()=>window.removeEventListener("keydown",fn);},[app.pop,app.setTab,app.fs]);
-  return <div className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${app.platform}`} data-card-columns={app.cardColumns || undefined} style={{...(isMobile?{"--sat":"max(env(safe-area-inset-top), 12px)","--sab":"max(env(safe-area-inset-bottom), 16px)"}:{}), ...(app.cardColumns?{"--hg-card-cols":app.cardColumns}:{})} as React.CSSProperties}>
+  return <div className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${app.platform}`} data-device={isTablet?"tablet":isMobile?"phone":"desktop"} data-card-columns={app.cardColumns || undefined} style={{...(isMobile?{"--sat":"max(env(safe-area-inset-top), 12px)","--sab":"max(env(safe-area-inset-bottom), 16px)"}:{}), ...(app.cardColumns?{"--hg-card-cols":app.cardColumns}:{})} as React.CSSProperties}>
     {!isMobile&&!app.watching&&<DesktopTitleBar collapsed={collapsed} onToggle={()=>setCollapsed(v=>!v)}/>}
     <div className="relative flex-1 min-h-0 flex">{!isMobile&&!app.theater&&!app.watching&&<DesktopRail collapsed={collapsed}/>}<main className={`relative flex-1 min-w-0 overflow-hidden win-main ${app.watching?"is-watching-main":app.theater?"is-theater-main":""}`}>
       <div className="absolute inset-0" inert={app.tab!=="home"||!!top} hidden={app.tab!=="home"||!!top} style={{bottom:isMobile&&!top&&!app.fs&&!app.clean&&!app.watching?"calc(40px + var(--sab, 0px))":0}}>
         <ImmersiveHome active={app.tab==="home"&&!top} open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>
       </div>
-      <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}>{app.tab!=="home"&&(!top||top.kind==="media")&&(app.tab==="category"?<PluginCategory open={open} manage={manage} openContent={(kind,pluginId)=>app.push({kind,pluginId})}/>:app.tab==="search"?<PluginSearch open={open} manage={manage}/>:<LibraryPage open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>)}</div>
+      {visitedTabs.category&&<div className="absolute inset-0" inert={app.tab!=="category"||!!top} hidden={app.tab!=="category"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}><PluginCategory open={open} manage={manage} openContent={(kind,pluginId,categoryId,categoryLabel)=>app.push(kind==="recommendations"?{kind,pluginId,categoryId,categoryLabel}:{kind,pluginId})}/></div>}
+      {visitedTabs.search&&<div className="absolute inset-0" inert={app.tab!=="search"||!!top} hidden={app.tab!=="search"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}><PluginSearch open={open} manage={manage}/></div>}
+      {visitedTabs.profile&&<div className="absolute inset-0" inert={app.tab!=="profile"||!!top} hidden={app.tab!=="profile"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}><LibraryPage open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/></div>}
       {app.stack.map((page,i)=><div key={page.key} className={`absolute inset-0 ${page.kind==="media"?"":"bg-bg"} ${i===app.stack.length-1?"z-30":i===app.stack.length-2&&top?.kind==="media"&&!app.watching?"pointer-events-none":"invisible pointer-events-none"}`}>
         {page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} onBack={app.pop} manage={manage} active={i===app.stack.length-1} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={i===app.stack.length-1}/>}
       </div>)}
@@ -59,7 +64,7 @@ function ContentRoute({ page, active }: { page: Extract<import("./store").Page, 
   const host = useHost(), app = useStore(), plugin = host.sources.find(p => p.meta.id === page.pluginId);
   if (!plugin) return <BrowseFrame title="来源不可用" tools={<button onClick={app.pop}>返回</button>}><p>请重新启用该来源。</p></BrowseFrame>;
   const key = plugin.meta.id + plugin.revision;
-  if (page.kind === "recommendations") return <PluginRecommendations key={key} plugin={plugin} open={(pluginId,mediaId)=>app.push({kind:"media",pluginId,mediaId})} openSection={(pluginId,sectionId,title)=>app.push({kind:"section",pluginId,sectionId,title})} onBack={app.pop}/>;
+  if (page.kind === "recommendations") return <PluginRecommendations key={key + ":" + (page.categoryId || "")} plugin={plugin} categoryId={page.categoryId} categoryLabel={page.categoryLabel} open={(pluginId,mediaId)=>app.push({kind:"media",pluginId,mediaId})} openSection={(pluginId,sectionId,title)=>app.push({kind:"section",pluginId,sectionId,title})} onBack={app.pop}/>;
   if (page.kind === "feed") return <FeedPage key={key} plugin={plugin} active={active} onBack={app.pop} openMedia={mediaId => app.push({ kind: "media", pluginId: plugin.meta.id, mediaId })}/>;
   if (page.kind === "live") return <LivePage key={key} plugin={plugin} active={active} onBack={app.pop}/>;
   if (page.kind === "articles") return <ArticleList key={key} plugin={plugin} onBack={app.pop} open={articleId => app.push({ kind: "article", pluginId: plugin.meta.id, articleId })}/>;
@@ -80,7 +85,7 @@ function TabBar() {
     { k: "home", label: "首页" },
     { k: "search", label: "搜索" },
     { k: "category", label: "分类" },
-    { k: "profile", label: "我的" },
+    { k: "profile", label: "设置" },
   ];
   /* 细瘦纯文字分栏：只有选中项高亮，没有指示点。
      首页是沉浸视频 → 底栏压深色；搜索/分类/我的 是浅色内容页 →

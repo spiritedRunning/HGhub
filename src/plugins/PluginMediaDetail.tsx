@@ -179,7 +179,10 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       if (savedResult.status === 'rejected') { releaseMedia(r.sessionId); throw savedResult.reason; }
       if (n !== sequence.current) { if (r.sessionId !== previousSession?.sessionId) releaseMedia(r.sessionId); return; }
       if (reason === 'play') {
-        position.current = savedResult.value?.positionSec ?? proposedPosition ?? 0; refreshed.current = false;
+        const saved = savedResult.value;
+        const finished = !!saved && !!saved.durationSec && saved.positionSec >= Math.max(0, saved.durationSec - 5);
+        position.current = proposedPosition ?? (finished ? 0 : (saved?.positionSec ?? 0));
+        refreshed.current = false;
         progress.select(ep.id, position.current);
         current.current = { ep, playlistId: listId };
       }
@@ -367,7 +370,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
   const playbackPanel=<><Notice error={error}/><div className="hpp-playback-options" aria-label="播放选择">{choices && <>
     <PlaybackOptions stage="源" choices={choices.source} disabled={busy} onServer={serverId=>selectPlayback({serverId:serverId||undefined,streamIndex:0,resolverStreamIndex:0})} onStream={streamIndex=>selectPlayback({streamIndex,resolverStreamIndex:0})}/>
     {choices.resolver && <PlaybackOptions stage="解析器" choices={choices.resolver} disabled={busy} onServer={serverId=>selectPlayback({resolverServers:{...selection.current.resolverServers,[choices.resolver!.pluginId]:serverId},resolverStreamIndex:0})} onStream={resolverStreamIndex=>selectPlayback({resolverStreamIndex})}/>}</>}
-    <button disabled={busy||!active} onClick={refresh}>刷新播放</button><button disabled={busy||!active} onClick={()=>selectPlayback({serverId:undefined,resolverId:undefined,streamIndex:0,resolverStreamIndex:0,resolverServers:{}})}>使用默认播放选择</button>
+    <button disabled={busy||!active} onClick={refresh}>刷新播放</button><button disabled={busy||!active||!current.current} onClick={()=>{const c=current.current;if(c){attempted.current.clear();void play(c.ep,"play",c.playlistId,selection.current,0);}}}>从头重播本集</button><button aria-pressed={host.prefs.autoNext} onClick={()=>host.setPrefs({autoNext:!host.prefs.autoNext})}>{host.prefs.autoNext?"播完：自动下一集（点击切换回看）":"播完：停在本集（点击切换连播）"}</button><button disabled={busy||!active} onClick={()=>selectPlayback({serverId:undefined,resolverId:undefined,streamIndex:0,resolverStreamIndex:0,resolverServers:{}})}>使用默认播放选择</button>
     <button disabled={busy||!detail} onClick={()=>setSwitching(true)}>换源</button>
     {choices?.resolverRoute && <ResolverChooser key={choices.resolverRoute.host} route={choices.resolverRoute} busy={busy||!active} select={(resolverId,resolverHost)=>{const c=current.current;return c?play(c.ep,"switch",c.playlistId,{...selection.current,resolverId,resolverHost,resolverStreamIndex:0}):Promise.resolve(undefined);}}/>}</div></>;
   const detailPanel=detail?<><div className="legacy-detail-summary">{poster&&<img src={poster} alt=""/>}<div><h2>{detail.title}</h2><p>{plugin.meta.name}</p>{detail.score!==undefined&&<strong>{detail.score.toFixed(1)} 分</strong>}<p>{detail.episodeCount||currentList?.episodes.length||0} 集</p></div></div><h3>简介</h3><p className="hpp-description">{detail.description||"暂无简介"}</p>

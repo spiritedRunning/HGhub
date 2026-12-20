@@ -1,5 +1,5 @@
 import { isMobile } from "../environment";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useHost } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
@@ -8,26 +8,57 @@ import MediaCards, {MediaRow} from "./MediaCards";
 import type { OpenSection } from "./SectionPage";
 import { mergeSearch, type SearchHit } from "./searchModel";
 import { PageLoadMore, usePagedPlugin } from "./usePagedPlugin";
+import { clearMetadataCache, peekStaleMetadata } from "./metadataCache";
 import SearchPosters from "./SearchPosters";
-import { CAT_ICONS, IGrid, IChevR, IBack, ISearch, IClose, ISettings, IFireF } from "../icons";
+import { CAT_ICONS, IGrid, IChevR, IBack, ISearch, IClose, ISettings, IFireF, IReplay } from "../icons";
 
 // Cache fulfilled metadata only. A view owns its in-flight request and may cancel it.
 const categoryTrees = new Map<string, { revision: string; tree: Category[] }>();
 
 export type OpenMedia = (pluginId:string,mediaId:string)=>void;
-export function BrowseFrame({title,children,tools}:{title:string;children:React.ReactNode;tools?:React.ReactNode}) {
-  return <div className="hpp-page"><header className="hpp-header"><div><h1>{title}</h1></div><div className="hpp-header-tools">{tools}</div></header><div className="hpp-scroll"><div className="hpp-content">{children}</div></div></div>;
+export function BrowseFrame({title,children,tools,onBack}:{title:string;children:React.ReactNode;tools?:React.ReactNode;onBack?:()=>void}) {
+  return <div className={"hpp-page refined-page"+(isMobile?" refined-mobile":"")}><header className="hpp-header" style={isMobile?{paddingTop:"calc(var(--sat, 0px) + 10px)",paddingBottom:12,paddingLeft:12,paddingRight:16,gap:8}:undefined}>{onBack&&<button type="button" aria-label="返回" onClick={onBack} style={{padding:6}} className="shrink-0 pressable"><IBack size={20}/></button>}<div className="flex-1 min-w-0"><h1 className="truncate whitespace-nowrap" style={isMobile?{fontSize:16,fontWeight:600,lineHeight:"22px"}:undefined}>{title}</h1></div><div className="hpp-header-tools" style={{flex:"0 0 auto",marginLeft:"auto"}}>{tools}</div></header><div className="hpp-scroll"><div className="hpp-content">{children}</div></div></div>;
 }
 export function Notice({error}:{error:string}){return error?<p role="alert" className="hpp-error">{error}</p>:null;}
-export function EmptySources({manage}:{manage:()=>void}) {return <div className="hpp-empty"><h2>从一个插件开始</h2><p>导入你选择的数据源，发现影视、短剧与更多内容。</p><button className="primary" onClick={manage}>管理插件</button></div>;}
+export function SourcesLoadingBanner({label="正在加载片源插件…",sub="首次启动正在初始化内置片源，请稍候"}:{label?:string;sub?:string}) {
+  return <div role="status" aria-label={label} className="rounded-(--r-md) bg-s2/90 p-4 mb-4 elev-1">
+    <div className="flex items-center gap-3">
+      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-s3">
+        <span className="w-4 h-4 spinner"/>
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-semibold text-on leading-tight">{label}</div>
+        <div className="text-[11px] text-mut mt-0.5 leading-snug">{sub}</div>
+      </div>
+    </div>
+    <div className="hpp-progress-track mt-3"><div className="hpp-progress-fill"/></div>
+  </div>;
+}
+export function SourcesLoadingView() {
+  return <div className="py-4">
+    <SourcesLoadingBanner/>
+    <div className="hpp-preview-skeleton">{Array.from({length:6},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>
+  </div>;
+}
+export function EmptySources({manage}:{manage:()=>void}) {
+  const {ready}=useHost();
+  if(!ready)return <SourcesLoadingView/>;
+  return <div className="hpp-empty"><h2>从一个插件开始</h2><p>导入你选择的数据源，发现影视、短剧与更多内容。</p><button className="primary" onClick={manage}>管理插件</button></div>;
+}
 function Scope({kind,plugins}:{kind:"home"|"search";plugins:InstalledPlugin[]}) {
   const {prefs,setPrefs}=useHost(),mode=kind==="home"?prefs.homeMode:prefs.searchMode,ids=kind==="home"?prefs.homeIds:prefs.searchIds;
   const update=(mode:string,ids:string[])=>setPrefs(kind==="home"?{homeMode:mode as typeof prefs.homeMode,homeIds:ids}:{searchMode:mode as typeof prefs.searchMode,searchIds:ids});
   return <div className="hpp-scope"><div className="refined-scope-segments" aria-label="搜索范围"><span>搜索范围</span>{([["all","综合"],["single","单个来源"],["multiple","多个来源"]] as const).map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>update(value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}>{label}</button>)}</div><label className="refined-scope-select">{kind==="home"?"首页来源":"搜索范围"}<select aria-label={kind==="home"?"首页来源":"搜索范围"} value={mode} onChange={e=>update(e.target.value,ids.length?ids:plugins.slice(0,1).map(p=>p.meta.id))}><option value="all">综合</option><option value="single">单个插件</option><option value="multiple">多个插件</option></select></label>{mode!=="all"&&plugins.map(p=>{const checked=ids.includes(p.meta.id);return <label key={p.meta.id} className={checked?"hpp-scope-option is-checked":"hpp-scope-option"}><input type={mode==="single"?"radio":"checkbox"} name={`${kind}-scope`} checked={checked} onChange={e=>update(mode,mode==="single"?[p.meta.id]:e.target.checked?[...ids,p.meta.id]:ids.filter(id=>id!==p.meta.id))}/>{p.meta.name}</label>;})}</div>;
 }
-export function PluginRecommendations({plugin,open,openSection,onBack}:{plugin:InstalledPlugin;open:OpenMedia;openSection:OpenSection;onBack:()=>void}) {
+export function PluginRecommendations({plugin,categoryId,categoryLabel,open,openSection,onBack}:{plugin:InstalledPlugin;categoryId?:string;categoryLabel?:string;open:OpenMedia;openSection:OpenSection;onBack:()=>void}) {
   const [refresh,setRefresh]=useState(0);
-  return <BrowseFrame title={plugin.meta.name + " · 推荐分区"} tools={<><button onClick={()=>setRefresh(n=>n+1)}>刷新推荐</button><button onClick={onBack}>返回</button></>}><HomeSource plugin={plugin} open={open} openSection={openSection} refreshToken={refresh}/></BrowseFrame>;
+  const title=(categoryLabel?`${categoryLabel} · `:`${plugin.meta.name} · `)+"热门更新";
+  return <BrowseFrame title={title} onBack={onBack} tools={<button type="button" aria-label="刷新" onClick={()=>setRefresh(n=>n+1)} style={{width:32,height:32,padding:0,borderRadius:9999}} className="bg-s3 text-on flex items-center justify-center shrink-0 pressable"><IReplay size={16}/></button>}>{categoryId?<CategoryHotList plugin={plugin} categoryId={categoryId} open={open} refreshToken={refresh}/>:<HomeSource plugin={plugin} open={open} openSection={openSection} refreshToken={refresh}/>}</BrowseFrame>;
+}
+function CategoryHotList({plugin:p,categoryId,open,refreshToken}:{plugin:InstalledPlugin;categoryId:string;open:OpenMedia;refreshToken:number}) {
+  const list=usePagedPlugin<MediaItem>({plugin:p,method:"catalog.list",args:{categoryId}}),lastRefresh=useRef(refreshToken);
+  useEffect(()=>{if(lastRefresh.current!==refreshToken){lastRefresh.current=refreshToken;list.refresh();}},[refreshToken]);
+  return <section className="hpp-home-source" aria-label={p.meta.name+"的热门更新"}><Notice error={list.error||list.warning}/>{list.error&&<button onClick={list.retry}>重试 {p.meta.name}</button>}{list.busy&&!list.page?<SourceLoadingBar label={p.meta.name}/>:<MediaCards pluginId={p.meta.id} items={list.page?.items||[]} open={i=>open(p.meta.id,i.id)}/>}<PageLoadMore next={list.page?.next} busy={list.busy} error={list.error} more={list.more}/></section>;
 }
 function HomeSource({plugin:p,open,openSection,refreshToken}:{plugin:InstalledPlugin;open:OpenMedia;openSection:OpenSection;refreshToken:number}) {
   const list=usePagedPlugin<Section>({plugin:p,method:"home.getSections",limit:20}),lastRefresh=useRef(refreshToken);
@@ -38,20 +69,126 @@ function HomeSource({plugin:p,open,openSection,refreshToken}:{plugin:InstalledPl
   </section>;
 }
 function HomeSection({plugin:p,section:s,open,openSection}:{plugin:InstalledPlugin;section:Section;open:OpenMedia;openSection:OpenSection}) {
-  return <section className={`hpp-section hpp-layout-${s.layout}`}><div className="hpp-section-title"><h2>{s.title||"推荐"}<small>{p.meta.name}</small></h2>{s.more&&p.methods.includes("home.listSection")&&<button onClick={()=>openSection(p.meta.id,s.id,s.title)}>查看更多</button>}</div><MediaCards pluginId={p.meta.id} items={s.items} landscape={s.layout==="banner"||s.imageAspect==="landscape"} open={i=>open(p.meta.id,i.id)}/></section>;
+  const layout=s.layout==="banner"?"banner":"grid";
+  return <section className={`hpp-section hpp-layout-${layout}`}><div className="hpp-section-title"><h2>{s.title||"推荐"}<small>{p.meta.name}</small></h2>{s.more&&p.methods.includes("home.listSection")&&<button onClick={()=>openSection(p.meta.id,s.id,s.title)}>查看更多</button>}</div><MediaCards pluginId={p.meta.id} items={s.items} landscape={s.layout==="banner"||s.imageAspect==="landscape"} open={i=>open(p.meta.id,i.id)}/></section>;
 }
 export function FilterControls({filters,values,change}:{filters:Filter[];values:Record<string,string[]>;change:(v:Record<string,string[]>)=>void}) {
   return <div className="hpp-filters browse-filters">{filters.map(f=><fieldset key={f.id}><legend>{f.label}</legend>{f.options.map(o=>{const checked=(values[f.id]||[]).includes(o.id);return <label key={o.id} className={checked?"is-checked":undefined}><input type={f.multiple?"checkbox":"radio"} name={`filter-${f.id}`} checked={checked} onChange={e=>change({...values,[f.id]:f.multiple?e.target.checked?[...(values[f.id]||[]),o.id]:(values[f.id]||[]).filter(id=>id!==o.id):[o.id]})}/>{o.label}</label>;})}<button type="button" aria-pressed={!values[f.id]?.length} onClick={()=>change({...values,[f.id]:[]})}>不限</button></fieldset>)}</div>;
 }
-export function PluginCategory({open,manage,openContent}:{open:OpenMedia;manage:()=>void;openContent?:(kind:"live"|"articles"|"feed"|"recommendations",pluginId:string)=>void}) {
-  const {sources}=useHost(),available=sources.filter(p=>["catalog.getCategories","home.getSections","live.resolve","articles.list","feed.list"].some(m=>p.methods.includes(m))),[selected,setSelected]=useState("");
-  const current=available.find(p=>p.meta.id===selected)||available[0];
-  return <div className={"hpp-page hpp-category-page refined-page"+(isMobile?" refined-mobile":"")}><header className="shrink-0 px-4 pb-2" style={{paddingTop:"calc(var(--sat,0px) + 14px)"}}><h1 className="text-[24px] font-bold text-on leading-none">分类</h1></header><CategorySourceTabs plugins={available} selectedId={current?.meta.id} select={setSelected}/><div className="hpp-scroll"><div className="hpp-content">
-    {current && openContent && <nav className="hpp-content-entries" aria-label="其他内容">{([['recommendations','home.getSections','推荐分区'],['live','live.resolve','直播'],['articles','articles.list','图文'],['feed','feed.list','信息流']] as const).filter(([,method])=>current.methods.includes(method)).map(([kind,,label])=><button key={kind} aria-label={label+" · "+current.meta.name} onClick={()=>openContent(kind,current.meta.id)}><span className="category-entry-icon"><IGrid size={18}/></span><span><strong>{label}</strong><small>{current.meta.name}</small></span><IChevR size={16}/></button>)}</nav>}
-    {current?.methods.includes("catalog.getCategories")?<CategoryOverview key={current.meta.id+current.revision} plugin={current} open={open}/>:!current?<EmptySources manage={manage}/>:<p className="hpp-muted">选择上方内容入口开始浏览。</p>}
+type RegionSourceItem = { key: string; plugin: InstalledPlugin; label: string; lockedCategoryId?: string };
+type RegionTab = { id: string; label: string; badge?: string; sources: RegionSourceItem[] };
+type CountEntry = { count: number; exact: boolean };
+const COUNT_STORAGE_KEY = "hpp.categoryCounts.v1";
+function loadSavedCounts(): Record<string, CountEntry> {
+  try {
+    const raw = localStorage.getItem(COUNT_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function PluginCategory({open,manage,openContent}:{open:OpenMedia;manage:()=>void;openContent?:(kind:"live"|"articles"|"feed"|"recommendations",pluginId:string,categoryId?:string,categoryLabel?:string)=>void}) {
+  const {sources,ready}=useHost(),available=sources.filter(p=>["catalog.getCategories","home.getSections","live.resolve","articles.list","feed.list"].some(m=>p.methods.includes(m)));
+  const pluginsBusy=!ready;
+  const byId=new Map(available.map(p=>[p.meta.id,p]));
+  const tabs: RegionTab[]=[];
+  const hanjutv=byId.get("hanjutv"),hanxiaoquan=byId.get("hanxiaoquan"),koreatv=byId.get("koreatv"),huangguo=byId.get("hghub.huangguo"),hanime=byId.get("hanime"),hanimeJavchu=byId.get("hanime-javchu");
+
+  if(huangguo){
+    tabs.push({
+      id:"region:ai-adult",
+      label:"AI成人",
+      badge:"黄果短剧",
+      sources:[
+        {key:"ai-adult:duanju",plugin:huangguo,label:"AI 短剧",lockedCategoryId:"ai-duanju"},
+        {key:"ai-adult:manju",plugin:huangguo,label:"AI 漫剧",lockedCategoryId:"ai-manju"},
+      ],
+    });
+  }
+
+  if(hanime)tabs.push({id:"region:hanime",label:"H漫",badge:"Hanime1",sources:[{key:"hanime:hanime",plugin:hanime,label:"Hanime1"}]});
+  if(hanimeJavchu)tabs.push({id:"region:av",label:"AV",badge:"JavChu",sources:[{key:"av:javchu",plugin:hanimeJavchu,label:"AV线路"}]});
+
+  const krSources: RegionSourceItem[]=[];
+  if(hanjutv)krSources.push({key:"kr:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"2"});
+  if(hanxiaoquan)krSources.push({key:"kr:hanxiaoquan",plugin:hanxiaoquan,label:"韩小圈",lockedCategoryId:"1"});
+  if(koreatv)krSources.push({key:"kr:koreatv",plugin:koreatv,label:"韩剧达达"});
+  if(krSources.length)tabs.push({id:"region:kr",label:"韩剧",badge:krSources.length>1?`${krSources.length}源`:krSources[0].label,sources:krSources});
+
+  if(hanjutv){
+    tabs.push({id:"region:jp",label:"日剧",badge:"韩剧TV",sources:[{key:"jp:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"14"}]});
+    tabs.push({id:"region:th",label:"泰剧",badge:"韩剧TV",sources:[{key:"th:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"13"}]});
+    tabs.push({id:"region:us",label:"美剧",badge:"韩剧TV",sources:[{key:"us:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"15"}]});
+    tabs.push({id:"region:cn",label:"国剧",badge:"韩剧TV",sources:[{key:"cn:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"16"}]});
+  }
+
+  const movieSources: RegionSourceItem[]=[];
+  if(hanjutv)movieSources.push({key:"movie:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"1"});
+  if(hanxiaoquan)movieSources.push({key:"movie:hanxiaoquan",plugin:hanxiaoquan,label:"韩小圈",lockedCategoryId:"2"});
+  if(movieSources.length)tabs.push({id:"region:movie",label:"电影",badge:movieSources.length>1?`${movieSources.length}源`:movieSources[0].label,sources:movieSources});
+
+  const animeSources: RegionSourceItem[]=[];
+  if(hanjutv)animeSources.push({key:"anime:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"3"});
+  if(hanxiaoquan)animeSources.push({key:"anime:hanxiaoquan",plugin:hanxiaoquan,label:"韩小圈",lockedCategoryId:"4"});
+  if(animeSources.length)tabs.push({id:"region:anime",label:"动漫",badge:animeSources.length>1?`${animeSources.length}源`:animeSources[0].label,sources:animeSources});
+
+  const varietySources: RegionSourceItem[]=[];
+  if(hanjutv)varietySources.push({key:"variety:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"4"});
+  if(hanxiaoquan)varietySources.push({key:"variety:hanxiaoquan",plugin:hanxiaoquan,label:"韩小圈",lockedCategoryId:"3"});
+  if(varietySources.length)tabs.push({id:"region:variety",label:"综艺",badge:varietySources.length>1?`${varietySources.length}源`:varietySources[0].label,sources:varietySources});
+
+  if(hanjutv)tabs.push({id:"region:short",label:"AI短剧",badge:"韩剧TV",sources:[{key:"short:hanjutv",plugin:hanjutv,label:"韩剧TV",lockedCategoryId:"5"}]});
+
+  const handled=new Set(["hanjutv","hanxiaoquan","koreatv","hghub.huangguo","hanime","hanime-javchu"]);
+  for(const p of available)if(!handled.has(p.meta.id))tabs.push({id:`plugin:${p.meta.id}`,label:p.meta.name,sources:[{key:`plugin:${p.meta.id}`,plugin:p,label:p.meta.name}]});
+
+  const [selectedTab,setSelectedTab]=useState("");
+  const [subChoice,setSubChoice]=useState<Record<string,string>>({});
+  const [categoryQueryByKey,setCategoryQueryByKey]=useState<Record<string,string>>({});
+  const [refreshRound,setRefreshRound]=useState(0);
+  const [visited,setVisited]=useState<string[]>([]);
+  const [counts,setCounts]=useState<Record<string,CountEntry>>(()=>loadSavedCounts());
+  const scrollRef=useRef<HTMLDivElement>(null);
+  const scrollByKey=useRef<Record<string,number>>({});
+  const activeTab=tabs.find(t=>t.id===selectedTab)||tabs[0];
+  const activeSource=activeTab?(activeTab.sources.find(s=>s.key===subChoice[activeTab.id])||activeTab.sources[0]):undefined;
+  const activeQuery=activeSource?(categoryQueryByKey[activeSource.key]||""):"";
+  const current=activeSource?.plugin;
+  const activeCountKey=activeSource?`${activeSource.key}:${activeSource.plugin.revision}`:"";
+  const activeCount=activeCountKey?counts[activeCountKey]:undefined;
+  const recordCount=(cacheKey:string,entry:CountEntry)=>{
+    setCounts(prev=>{
+      if(prev[cacheKey])return prev;
+      const next={...prev,[cacheKey]:entry};
+      try{localStorage.setItem(COUNT_STORAGE_KEY,JSON.stringify(next));}catch{}
+      return next;
+    });
+  };
+
+  useLayoutEffect(()=>{
+    const el=scrollRef.current;
+    if(!el||!activeSource)return;
+    el.scrollTop=scrollByKey.current[activeSource.key]??0;
+  },[activeSource?.key,refreshRound]);
+
+  useEffect(()=>{
+    if(!activeSource)return;
+    setVisited(prev=>prev.includes(activeSource.key)?prev:[...prev,activeSource.key]);
+    window.dispatchEvent(new CustomEvent("hpp.retryBroken",{detail:{pluginId:activeSource.plugin.meta.id}}));
+  },[activeSource?.key]);
+
+  const allSourceItems=tabs.flatMap(t=>t.sources);
+  const mountedItems=allSourceItems.filter(s=>s.plugin.methods.includes("catalog.getCategories")&&(s.key===activeSource?.key||visited.includes(s.key)));
+  const extraEntries=current&&openContent?([['recommendations','home.getSections','热门更新'],['live','live.resolve','直播'],['articles','articles.list','图文']] as const).filter(([,method])=>current.methods.includes(method)):[];
+
+  return <div className={"hpp-page hpp-category-page refined-page"+(isMobile?" refined-mobile":"")}><header className="shrink-0 px-4 pb-1.5 flex items-center gap-2" style={{paddingTop:"calc(var(--sat,0px) + 8px)"}}>{!!extraEntries.length&&<div className="flex items-center gap-1.5 shrink-0">{extraEntries.map(([kind,,label])=><button key={kind} type="button" aria-label={label+" · "+current!.meta.name} onClick={()=>openContent!(kind,current!.meta.id,activeSource?.lockedCategoryId,activeTab?.label)} style={{height:32,padding:"0 12px",borderRadius:9999}} className="inline-flex items-center gap-1 text-xs bg-s3 text-on/90 shrink-0 pressable">{kind==="recommendations"&&<IFireF size={12}/>}{label}</button>)}</div>}{current?<div className="hpp-search flex-1 min-w-0 h-8 px-3 rounded-full bg-s3 flex items-center gap-1.5"><ISearch size={14} className="text-mut shrink-0"/><input type="text" inputMode="search" enterKeyHint="search" aria-label={activeTab?`在「${activeTab.label}」中搜索`:"搜索当前分类"} placeholder={activeTab?`搜索${activeTab.label}…`:"搜索当前分类…"} value={activeQuery} onChange={e=>activeSource&&setCategoryQueryByKey(prev=>({...prev,[activeSource.key]:e.target.value}))} className="flex-1 min-w-0 bg-transparent border-0 p-0 appearance-none text-[12.5px] text-on placeholder:text-mut outline-none" style={{WebkitAppearance:"none",padding:0}}/>{activeQuery&&<button type="button" aria-label="清空分类搜索" onClick={()=>activeSource&&setCategoryQueryByKey(prev=>({...prev,[activeSource.key]:""}))} className="w-5 h-5 rounded-full flex items-center justify-center text-mut hover:text-on shrink-0 pressable"><IClose size={13}/></button>}</div>:<div className="flex-1"/>}<button type="button" aria-label="刷新" onClick={()=>{clearMetadataCache();setCounts({});try{localStorage.removeItem(COUNT_STORAGE_KEY);}catch{}scrollByKey.current={};setVisited(activeSource?[activeSource.key]:[]);setRefreshRound(v=>v+1);}} style={{width:32,height:32,padding:0,borderRadius:9999}} className="bg-s3 text-on flex items-center justify-center shrink-0 pressable"><IReplay size={16}/></button></header><CategorySourceTabs tabs={tabs} selectedId={activeTab?.id} select={setSelectedTab}/>{activeTab&&activeTab.sources.length>1&&<div className="shrink-0 px-4 pt-1 pb-1.5 flex items-center gap-2 overflow-x-auto"><span className="text-[11px] text-mut shrink-0">片源</span>{activeTab.sources.map(s=>{const active=s.key===activeSource?.key;return <button key={s.key} type="button" aria-pressed={active} onClick={()=>setSubChoice(prev=>({...prev,[activeTab.id]:s.key}))} style={active?{background:"var(--p-on)",color:"var(--p-bg)"}:{background:"var(--p-s3)",color:"var(--p-on)"}} className={`px-3 py-1 rounded-full text-xs shrink-0 transition-colors pressable ${active?"font-semibold":""}`}>{s.label}</button>;})}</div>}{activeCount&&<div className="shrink-0 px-4 pt-0.5 pb-1 text-[11px] text-mut">{activeCount.exact?`当前分类 · 共 ${activeCount.count.toLocaleString()} 部剧集`:`当前分类 · 已统计 ${activeCount.count.toLocaleString()}+ 部剧集`}</div>}<div ref={scrollRef} onScroll={e=>{if(activeSource)scrollByKey.current[activeSource.key]=e.currentTarget.scrollTop;}} className="hpp-scroll"><div className="hpp-content">
+    {pluginsBusy&&current&&<SourcesLoadingBanner label="正在同步其余片源…" sub="已就绪的分类可立即浏览，其余插件加载完成后会自动显示"/>}
+    {!current?<EmptySources manage={manage}/>:current.methods.includes("catalog.getCategories")?mountedItems.map(s=>{const cKey=`${s.key}:${s.plugin.revision}`;const isActive=s.key===activeSource?.key;const q=categoryQueryByKey[s.key]||"";return <div key={cKey+":"+refreshRound} hidden={!isActive}>{s.lockedCategoryId?<CategorySource plugin={s.plugin} open={open} initialCategory={s.lockedCategoryId} lockedCategoryId={s.lockedCategoryId} loadingLabel={`${activeTab?.label||""} · ${s.label}`} isActive={isActive} filterQuery={q} onCount={entry=>recordCount(cKey,entry)}/>:<CategoryOverview plugin={s.plugin} open={open} filterQuery={q} onCount={entry=>recordCount(cKey,entry)}/>}</div>;}):<p className="hpp-muted">选择上方入口开始浏览。</p>}
   </div></div></div>;
 }
-function CategorySourceTabs({plugins,selectedId,select}:{plugins:InstalledPlugin[];selectedId?:string;select:(id:string)=>void}) {
+function CategorySourceTabs({tabs,selectedId,select}:{tabs:Array<{id:string;label:string;badge?:string}>;selectedId?:string;select:(id:string)=>void}) {
   const strip=useRef<HTMLElement>(null), [edges,setEdges]=useState({left:false,right:false});
   useEffect(()=>{
     if(isMobile)return;
@@ -66,38 +203,109 @@ function CategorySourceTabs({plugins,selectedId,select}:{plugins:InstalledPlugin
     observer.observe(el);for(const child of el.children)observer.observe(child);
     el.addEventListener("scroll",measure);el.addEventListener("wheel",wheel,{passive:false});measure();
     return()=>{observer.disconnect();el.removeEventListener("scroll",measure);el.removeEventListener("wheel",wheel);};
-  },[plugins.map(p=>p.meta.id).join("|")]);
-  useEffect(()=>{strip.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});},[selectedId]);
-  const nav=<nav ref={strip} className="hpp-provider-tabs" aria-label="分类片源">{plugins.map(p=><button aria-label={p.meta.name} aria-pressed={selectedId===p.meta.id} className={selectedId===p.meta.id?"selected":""} key={p.meta.id} onClick={()=>select(p.meta.id)}><span className="category-source-glyph" aria-hidden="true">{p.meta.name.slice(0,1)}</span>{p.meta.name}</button>)}</nav>;
+  },[tabs.map(t=>t.id).join("|")]);
+  useEffect(()=>{
+    const id=requestAnimationFrame(()=>{
+      const nav=strip.current, btn=nav?.querySelector('[aria-pressed="true"]') as HTMLElement|null;
+      if(!nav||!btn)return;
+      const left=btn.offsetLeft, right=left+btn.offsetWidth;
+      if(left<nav.scrollLeft)nav.scrollTo({left:Math.max(0,left-16),behavior:"auto"});
+      else if(right>nav.scrollLeft+nav.clientWidth)nav.scrollTo({left:right-nav.clientWidth+16,behavior:"auto"});
+    });
+    return ()=>cancelAnimationFrame(id);
+  },[selectedId]);
+  const nav=<nav ref={strip} className="hpp-provider-tabs" aria-label="分类片源">{tabs.map(t=><button aria-label={t.badge?`${t.label}（${t.badge}）`:t.label} aria-pressed={selectedId===t.id} className={selectedId===t.id?"selected":""} key={t.id} onClick={()=>select(t.id)}><span className="category-source-glyph" aria-hidden="true">{t.label.slice(0,1)}</span><span>{t.label}</span>{t.badge&&<small className="ml-1 opacity-65 text-[10px] font-normal">· {t.badge}</small>}</button>)}</nav>;
   if(isMobile)return nav;
   const move=(direction:number)=>strip.current!.scrollBy({left:direction*strip.current!.clientWidth*.8,behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
   return <div className="category-source-bar" data-overflow={edges.left||edges.right}><button className="category-scroll-arrow" aria-label="向前滚动片源" disabled={!edges.left} onClick={()=>move(-1)}><IBack size={18}/></button>{nav}<button className="category-scroll-arrow" aria-label="向后滚动片源" disabled={!edges.right} onClick={()=>move(1)}><IChevR size={18}/></button></div>;
 }
-function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia}) {
+function SourceLoadingBar({label}:{label:string}) {
+  return <div className="py-6 px-1" role="status" aria-label={`正在加载${label}片源`}>
+    <div className="flex items-center justify-between text-xs text-mut mb-2">
+      <span>正在加载「{label}」片源…</span>
+      <span>请稍候</span>
+    </div>
+    <div className="hpp-progress-track mb-4"><div className="hpp-progress-fill"/></div>
+    <div className="hpp-preview-skeleton">{Array.from({length:6},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>
+  </div>;
+}
+function matchesCategoryFilter(item:MediaItem,query:string){
+  const q=query.trim().toLocaleLowerCase();
+  if(!q)return true;
+  const text=[item.title,item.badge,...(item.tags||[]),item.author?.name].filter(Boolean).join(" ").toLocaleLowerCase();
+  return text.includes(q);
+}
+function CategoryOverview({plugin,open,filterQuery="",onCount}:{plugin:InstalledPlugin;open:OpenMedia;filterQuery?:string;onCount?:(entry:CountEntry)=>void}) {
   const request=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[selected,setSelected]=useState<Category|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(true),[attempt,setAttempt]=useState(0);
-  useEffect(()=>{let live=true;setBusy(true);setError("");const cached=categoryTrees.get(plugin.meta.id);const load=cached?.revision===plugin.revision?Promise.resolve(cached.tree):request<Category[]>("call",{id:plugin.meta.id,method:"catalog.getCategories",args:{}});void load.then(tree=>{if(live){categoryTrees.set(plugin.meta.id,{revision:plugin.revision,tree});setTree(tree);}}).catch(e=>{if(live)setError(pluginError(e));}).finally(()=>{if(live)setBusy(false);});return()=>{live=false;request.cancelAll();};},[plugin.meta.id,plugin.revision,attempt,request]);
-  const content=selected?<><button className="hpp-back" onClick={()=>setSelected(null)}><IBack size={17}/>全部分类</button><h2>{selected.label}</h2><CategorySource key={selected.id} plugin={plugin} open={open} initialCategory={selected.id}/></>:<><Notice error={error}/>{error&&<button onClick={()=>setAttempt(v=>v+1)}>重试分类</button>}{busy?<div className="hpp-skeleton" aria-label="正在加载分类"/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} all={()=>setSelected(category)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&<p className="hpp-end-note">— 已展示全部分类 —</p>}</>;
+  const perCat=useRef<Record<string,CountEntry>>({});
+  const reportCat=(id:string,entry:CountEntry)=>{
+    perCat.current[id]=entry;
+    if(!onCount||!tree.length)return;
+    const vals=Object.values(perCat.current);
+    if(vals.length<tree.length)return;
+    const sum=vals.reduce((a,b)=>a+b.count,0);
+    const allExact=vals.every(v=>v.exact);
+    onCount({count:sum,exact:allExact});
+  };
+  useEffect(()=>{
+    let live=true;setError("");
+    const cached=peekStaleMetadata<Category[]>(plugin,"catalog.getCategories",{});
+    if(cached){setTree(cached.value);setBusy(false);if(!cached.isStale&&attempt===0)return()=>{live=false;};}
+    else setBusy(true);
+    void request.read<Category[]>(plugin,"catalog.getCategories",{},attempt>0||!!cached?.isStale).then(nextTree=>{if(live)setTree(nextTree);}).catch(e=>{if(live&&!cached)setError(pluginError(e));}).finally(()=>{if(live)setBusy(false);});
+    return()=>{live=false;request.cancelAll();};
+  },[plugin.meta.id,plugin.revision,attempt,request]);
+  const content=selected?<><button className="hpp-back" onClick={()=>setSelected(null)}><IBack size={17}/>全部分类</button><h2>{selected.label}</h2><CategorySource key={selected.id} plugin={plugin} open={open} initialCategory={selected.id} filterQuery={filterQuery}/></>:<><Notice error={error}/>{busy&&!tree.length?<SourceLoadingBar label={plugin.meta.name}/>:tree.map(category=><CategoryPreview key={category.id} plugin={plugin} category={category} open={open} filterQuery={filterQuery} all={()=>setSelected(category)} onCount={entry=>reportCat(category.id,entry)}/>)}{!busy&&!error&&!tree.length&&<div className="hpp-empty"><IGrid size={36}/><h2>这里还没有分类</h2><p>片源暂未提供分类内容。</p></div>}{!!tree.length&&<p className="hpp-end-note">— 已展示全部分类 —</p>}</>;
   return <div className="refined-category-layout"><aside className="refined-category-directory"><h2>分类目录</h2><nav aria-label="分类目录"><button aria-pressed={!selected} onClick={()=>setSelected(null)}><IGrid size={18}/>全部概览</button>{tree.map(c=><button key={c.id} aria-pressed={selected?.id===c.id} onClick={()=>setSelected(c)}><span><strong>{c.label}</strong><small>{c.children?.map(child=>child.label).join(" · ")}</small></span><IChevR size={14}/></button>)}</nav></aside><div className="refined-category-results">{content}</div></div>;
 }
-function CategoryPreview({plugin,category,open,all}:{plugin:InstalledPlugin;category:Category;open:OpenMedia;all:()=>void}) {
+function CategoryPreview({plugin,category,open,all,filterQuery="",onCount}:{plugin:InstalledPlugin;category:Category;open:OpenMedia;all:()=>void;filterQuery?:string;onCount?:(entry:CountEntry)=>void}) {
   const list=usePagedPlugin<MediaItem>({plugin,method:"catalog.list",args:{categoryId:category.children?.[0]?.id||category.id},limit:8});
+  useEffect(()=>{
+    if(!onCount||!list.page)return;
+    const total=list.page.total;
+    if(typeof total==="number"&&total>0)onCount({count:total,exact:true});
+    else if(list.page.items.length)onCount({count:list.page.items.length,exact:!list.page.next});
+  },[list.page?.items.length,list.page?.total,list.page?.next]);
+  const allItems=list.page?.items||[];
+  const filteredItems=filterQuery.trim()?allItems.filter(item=>matchesCategoryFilter(item,filterQuery)):allItems;
+  if(filterQuery.trim()&&!list.busy&&!filteredItems.length)return null;
   const Icon=CAT_ICONS[category.label]||IGrid;
-  return <section className="hpp-category-preview legacy-category-preview mb-5 a-rise" aria-label={category.label}>
+  return <section className="hpp-category-preview legacy-category-preview mb-5" aria-label={category.label}>
     <button onClick={all} className="legacy-category-heading w-full flex items-center gap-2.5 mb-2.5 text-left pressable group"><span className="w-[36px] h-[36px] rounded-(--r-sm) tonal flex items-center justify-center shrink-0 text-primary"><Icon size={19} strokeWidth={1.9}/></span><span className="flex-1 min-w-0"><span className="block text-[15.5px] font-semibold text-on leading-tight">{category.label}</span><span className="block text-[10.5px] text-mut mt-0.5 truncate">{category.children?.map(c=>c.label).join(" · ")||plugin.meta.name}</span></span><span className="flex items-center gap-0.5 text-[11.5px] text-mut">全部<IChevR size={14}/></span></button>
     <Notice error={list.error}/>{list.error&&<button onClick={list.retry}>重试 {category.label}</button>}
-    {list.busy&&!list.page?<div className="hpp-preview-skeleton">{Array.from({length:6},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>:<div className="hpp-preview-strip scroll-x flex gap-2.5 snap-x"><MediaRow pluginId={plugin.meta.id} items={list.page?.items||[]} open={item=>open(plugin.meta.id,item.id)}/></div>}
-    {!list.busy&&!list.error&&!list.page?.items.length&&<p className="hpp-muted">暂无内容</p>}
+    {list.busy&&!list.page?<div className="hpp-preview-skeleton">{Array.from({length:6},(_,i)=><span className="hpp-skeleton" key={i}/>)}</div>:<div className="hpp-preview-strip scroll-x flex gap-2.5 snap-x"><MediaRow pluginId={plugin.meta.id} items={filteredItems} open={item=>open(plugin.meta.id,item.id)}/></div>}
+    {!list.busy&&!list.error&&!filteredItems.length&&<p className="hpp-muted">暂无内容</p>}
   </section>;
 }
-function CategorySource({plugin:p,open,initialCategory}:{plugin:InstalledPlugin;open:OpenMedia;initialCategory?:string}) {
-  const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategory]=useState(""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
+function CategorySource({plugin:p,open,initialCategory,lockedCategoryId,loadingLabel,isActive,filterQuery="",onCount}:{plugin:InstalledPlugin;open:OpenMedia;initialCategory?:string;lockedCategoryId?:string;loadingLabel?:string;isActive?:boolean;filterQuery?:string;onCount?:(entry:CountEntry)=>void}) {
+  const metadata=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[category,setCategory]=useState(lockedCategoryId||""),[error,setError]=useState(""),[filters,setFilters]=useState<Filter[]>([]),[sorts,setSorts]=useState<FilterOption[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),[sort,setSort]=useState("");
   const list=usePagedPlugin<MediaItem>({plugin:p,method:"catalog.list",args:{categoryId:category,filters:values,sort:sort||undefined},enabled:!!category});
-  useEffect(()=>{let live=true;const cached=categoryTrees.get(p.meta.id);const load=cached?.revision===p.revision?Promise.resolve(cached.tree):metadata<Category[]>("call",{id:p.meta.id,method:"catalog.getCategories",args:{}});void load.then(r=>{if(live){categoryTrees.set(p.meta.id,{revision:p.revision,tree:r});setTree(r);const selected=r.find(c=>c.id===initialCategory);setCategory(selected?.children?.[0]?.id||initialCategory||r[0]?.children?.[0]?.id||r[0]?.id||"");}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[p.meta.id,p.revision,metadata]);
+  useEffect(()=>{
+    if(isActive&&list.error&&!list.busy)list.retry();
+  },[isActive]);
+  useEffect(()=>{
+    if(!onCount||!list.page)return;
+    const total=list.page.total;
+    if(typeof total==="number"&&total>0)onCount({count:total,exact:true});
+    else if(list.page.items.length)onCount({count:list.page.items.length,exact:!list.page.next});
+  },[list.page?.items.length,list.page?.total,list.page?.next]);
+  useEffect(()=>{
+    if(lockedCategoryId){setCategory(lockedCategoryId);return;}
+    let live=true;
+    const cached=peekStaleMetadata<Category[]>(p,"catalog.getCategories",{});
+    const apply=(r:Category[])=>{setTree(r);const selected=r.find(c=>c.id===initialCategory);setCategory(prev=>prev&&r.some(c=>c.id===prev||c.children?.some(ch=>ch.id===prev))?prev:(selected?.children?.[0]?.id||initialCategory||r[0]?.children?.[0]?.id||r[0]?.id||""));};
+    if(cached){apply(cached.value);if(!cached.isStale)return()=>{live=false;};}
+    void metadata.read<Category[]>(p,"catalog.getCategories",{},!!cached?.isStale).then(r=>{if(live)apply(r);}).catch(e=>{if(live&&!cached)setError(pluginError(e));});
+    return()=>{live=false;};
+  },[p.meta.id,p.revision,metadata,lockedCategoryId]);
   useEffect(()=>{let live=true;setValues({});setSort("");const c=tree.flatMap(c=>[c,...c.children||[]]).find(c=>c.id===category);setFilters(c?.filters||[]);setSorts(c?.sorts||[]);if(category&&p.methods.includes("catalog.getFilters"))void metadata<{filters?:Filter[];sorts?:FilterOption[]}>("call",{id:p.meta.id,method:"catalog.getFilters",args:{categoryId:category}}).then(r=>{if(live){setFilters(r.filters||[]);setSorts(r.sorts||[]);}}).catch(e=>{if(live)setError(pluginError(e));});return()=>{live=false;};},[category]);
-  return <><div className="hpp-category-tree">{tree.map(c=><div key={c.id}><button aria-pressed={category===c.id} className={category===c.id?"selected":""} onClick={()=>setCategory(c.id)}>{c.label}</button>{c.children?.map(child=><button key={child.id} aria-pressed={category===child.id} className={category===child.id?"selected":""} onClick={()=>setCategory(child.id)}>{child.label}</button>)}</div>)}</div><FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<label>排序 <select aria-label="分类排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="">默认</option>{sorts.map(s=><option value={s.id} key={s.id}>{s.label}</option>)}</select></label>}<Notice error={error||list.error||list.warning}/>{list.error&&<button onClick={list.retry}>重试分类</button>}{list.busy&&!list.page?<div className="hpp-skeleton"/>:<MediaCards pluginId={p.meta.id} items={list.page?.items||[]} open={i=>open(p.meta.id,i.id)}/>}<PageLoadMore next={list.page?.next} busy={list.busy} error={list.error} more={list.more}/></>;
+  const allItems=list.page?.items||[];
+  const trimmedQuery=filterQuery.trim();
+  const filteredItems=trimmedQuery?allItems.filter(item=>matchesCategoryFilter(item,trimmedQuery)):allItems;
+  return <>{!lockedCategoryId&&<div className="hpp-category-tree">{tree.map(c=><div key={c.id}><button aria-pressed={category===c.id} className={category===c.id?"selected":""} onClick={()=>setCategory(c.id)}>{c.label}</button>{c.children?.map(child=><button key={child.id} aria-pressed={category===child.id} className={category===child.id?"selected":""} onClick={()=>setCategory(child.id)}>{child.label}</button>)}</div>)}</div>}<FilterControls filters={filters} values={values} change={setValues}/>{!!sorts.length&&<label>排序 <select aria-label="分类排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="">默认</option>{sorts.map(s=><option value={s.id} key={s.id}>{s.label}</option>)}</select></label>}<Notice error={error||list.error||list.warning}/>{trimmedQuery&&!list.busy&&<p className="text-[11px] text-mut mb-2">已从 {allItems.length} 部已加载内容中筛选出 {filteredItems.length} 部</p>}{list.busy&&!list.page?<SourceLoadingBar label={loadingLabel||p.meta.name}/>:filteredItems.length?<MediaCards pluginId={p.meta.id} items={filteredItems} open={i=>open(p.meta.id,i.id)}/>:trimmedQuery?<p className="hpp-muted">当前已加载内容中没有匹配「{trimmedQuery}」的结果{list.page?.next?"，可点击下方加载更多继续检索":""}</p>:<MediaCards pluginId={p.meta.id} items={[]} open={i=>open(p.meta.id,i.id)}/>}<PageLoadMore next={list.page?.next} busy={list.busy} error={list.error} more={list.more}/></>;
 }
 export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
-  const {sources,prefs}=useHost(),request=usePluginRequests(),metadata=usePluginRequests(),suggestRequest=usePluginRequests(),[query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[pages,setPages]=useState<Record<string,Page<MediaItem>>>({}),[errors,setErrors]=useState<Record<string,string>>({}),[busy,setBusy]=useState<Record<string,boolean>>({}),[tab,setTab]=useState("all"),[choice,setChoice]=useState<SearchHit[]|null>(null),[suggest,setSuggest]=useState<string[]>([]),[trending,setTrending]=useState<Record<string,string[]>>({}),[filters,setFilters]=useState<Filter[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),epoch=useRef(0);
+  const {sources,prefs,setPrefs}=useHost(),request=usePluginRequests(),metadata=usePluginRequests(),suggestRequest=usePluginRequests(),[query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[pages,setPages]=useState<Record<string,Page<MediaItem>>>({}),[errors,setErrors]=useState<Record<string,string>>({}),[busy,setBusy]=useState<Record<string,boolean>>({}),[tab,setTab]=useState("all"),[choice,setChoice]=useState<SearchHit[]|null>(null),[suggest,setSuggest]=useState<string[]>([]),[trending,setTrending]=useState<Record<string,string[]>>({}),[filters,setFilters]=useState<Filter[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),epoch=useRef(0);
   const locks=useRef(new Map<string,number>()), consumed=useRef(new Map<string,Set<string>>()), failedCursors=useRef(new Map<string,string|undefined>()), searchFilters=useRef<Record<string,string[]>>({});
   const [warnings,setWarnings]=useState<Record<string,string>>({});
   const [viewMode,setViewMode]=useState<"grid"|"detail">("grid");
@@ -137,6 +345,12 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const loading=activeSources.some(p=>busy[p.meta.id]);
   const clear=()=>{request.cancelAll();suggestRequest.cancelAll();epoch.current++;setQuery("");setSubmitted("");setPages({});setErrors({});setWarnings({});setBusy({});setChoice(null);setSuggest([]);inputRef.current?.focus();};
   const openGroup=(group:SearchHit[])=>group.length>1?setChoice(group):open(group[0].pluginId,group[0].item.id);
+  const toggleSearchSource=(id:string)=>{
+    const currentIds=(prefs.searchMode==="all"?available:chosen).map(p=>p.meta.id);
+    const nextIds=currentIds.includes(id)?currentIds.filter(x=>x!==id):[...currentIds,id];
+    const ordered=available.map(p=>p.meta.id).filter(x=>nextIds.includes(x));
+    setPrefs(ordered.length===available.length?{searchMode:"all",searchIds:ordered}:{searchMode:"multiple",searchIds:ordered});
+  };
   return <div className={"refined-page refined-search legacy-search-page absolute inset-0 bg-bg flex flex-col"+(isMobile?" refined-mobile":"")}>
     <header className="refined-search-heading"><h1>聚合搜索</h1><span>{chosen.length} 个参与搜索的来源</span></header>
     <div className="refined-search-console shrink-0 px-4 pb-3 flex items-center gap-2.5" style={{paddingTop:"calc(var(--sat, 0px) + 12px)"}}>
@@ -158,7 +372,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
           <div className="flex flex-wrap gap-2 mt-2.5">{history.map(h=><button key={h} onClick={()=>search(h)} className="px-3.5 h-8 rounded-(--r-ctl) bg-s3 text-[12px] text-on/80 pressable">{h}</button>)}</div>
         </section>}
         {chosen.filter(p=>trending[p.meta.id]?.length).map(p=><section key={p.meta.id} className="mt-5 rounded-(--r-md) bg-s2 p-3.5 a-rise"><div className="flex items-center justify-between gap-2"><span className="flex items-center gap-1.5 text-[13px] font-semibold text-on/90"><IFireF size={15} className="text-primary"/>热门搜索</span><span className="text-[11px] text-mut">{p.meta.name}</span></div><div className="flex flex-wrap gap-2 mt-3">{trending[p.meta.id].map(s=><button key={s} onClick={()=>search(s)} className="px-3 h-7 rounded-(--r-ctl) bg-s3 text-[12px] text-on/85 pressable">{s}</button>)}</div></section>)}
-        </div><aside className="refined-search-sources"><div className="refined-section-heading"><h2>参与搜索的来源</h2><button onClick={manage}>管理插件<IChevR size={14}/></button></div><div className="refined-source-list">{chosen.map(p=><div className="refined-source-row" key={p.meta.id}><span className="refined-glyph">{p.meta.name.slice(0,1)}</span><span><strong>{p.meta.name}</strong><small>v{p.meta.version}</small></span><span className="refined-source-check">✓</span></div>)}</div>
+        </div><aside className="refined-search-sources"><div className="refined-section-heading"><h2>参与搜索的来源（{chosen.length}/{available.length}）</h2><div className="refined-section-actions">{chosen.length<available.length&&<button type="button" onClick={()=>setPrefs({searchMode:"all",searchIds:available.map(p=>p.meta.id)})}>全部开启</button>}<button type="button" onClick={manage}>管理插件<IChevR size={14}/></button></div></div><div className="refined-source-list">{available.map(p=>{const active=chosen.some(c=>c.meta.id===p.meta.id);return <button type="button" role="switch" aria-checked={active} className={"refined-source-row"+(active?" is-active":"")} key={p.meta.id} onClick={()=>toggleSearchSource(p.meta.id)}><span className="refined-glyph">{p.meta.name.slice(0,1)}</span><span className="refined-source-meta"><strong>{p.meta.name}</strong><small>v{p.meta.version}</small></span><span className={"refined-source-switch"+(active?" is-on":"")} aria-hidden="true"><i/></span></button>;})}</div>
         {!available.length?<EmptySources manage={manage}/>:<p className="text-[11.5px] text-dim leading-relaxed mt-6">{chosen.length?"输入关键词后按回车搜索，也可以点搜索历史或热门词直接查看。":"请在右上角选择搜索片源。"}</p>}
       </aside></div>:<>
         {chosen.length>1&&<nav className="legacy-search-tabs flex gap-2 overflow-x-auto pb-2" aria-label="搜索结果来源"><button aria-pressed={tab==="all"} className={tab==="all"?"selected":""} onClick={()=>{setTab("all");setChoice(null);}}>全部</button>{chosen.map(p=><button key={p.meta.id} aria-pressed={tab===p.meta.id} className={tab===p.meta.id?"selected":""} onClick={()=>{setTab(p.meta.id);setChoice(null);}}>{p.meta.name}{busy[p.meta.id]?" · 加载中":` · ${pages[p.meta.id]?.items.length||0}`}</button>)}</nav>}

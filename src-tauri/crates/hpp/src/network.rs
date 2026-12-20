@@ -413,19 +413,35 @@ impl Network {
         if let Some((_, client)) = pools.get(&key) {
             return Ok(client.clone());
         }
-        let addrs = tokio::select! {
-            _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-            value = network_policy::resolve_target(target, strict) => value.map_err(|e| PluginError::new("NETWORK", e))?,
+        let proxy_cfg = crate::proxy::snapshot();
+        let effective_proxy = crate::proxy::effective(&proxy_cfg);
+        let via_proxy = effective_proxy.is_some();
+        crate::diag_log(&format!("net client host={} mode={:?} proxy={:?}", target.host_str().unwrap_or(""), proxy_cfg.mode, effective_proxy));
+        let is_domain = matches!(target.host(), Some(url::Host::Domain(_)));
+        let pinned_addrs = if via_proxy && is_domain {
+            None
+        } else {
+            let resolved = tokio::select! {
+                _ = cancel.cancelled() => return Err(PluginError::cancelled()),
+                value = network_policy::resolve_target(target, strict) => value,
+            };
+            match resolved {
+                Ok(addrs) => Some(addrs),
+                Err(_) if proxy_cfg.mode != crate::proxy::Mode::Off && is_domain => None,
+                Err(e) => return Err(PluginError::new("NETWORK", e)),
+            }
         };
-        let builder = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
             .connect_timeout(Duration::from_secs(10))
             .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(6)
-            .user_agent("HGhub/HPP-dev")
-            .resolve_to_addrs(target.host_str().unwrap(), &addrs);
-        let client = crate::proxy::configure(builder, &crate::proxy::snapshot())
+            .user_agent("HGhub/HPP-dev");
+        if let Some(addrs) = &pinned_addrs {
+            builder = builder.resolve_to_addrs(target.host_str().unwrap(), addrs);
+        }
+        let client = crate::proxy::configure(builder, &proxy_cfg)
             .map_err(|e| PluginError::new("NETWORK", e))?
             .build()
             .map_err(|_| PluginError::new("NETWORK", "无法创建 HTTP 客户端"))?;
@@ -473,6 +489,11 @@ impl Network {
             {
                 target = next;
             } else {
+                if response.status().as_u16() >= 400 {
+                    let srv = response.headers().get("server").and_then(|v| v.to_str().ok()).unwrap_or("");
+                    let ray = response.headers().get("cf-ray").and_then(|v| v.to_str().ok()).unwrap_or("");
+                    crate::diag_log(&format!("http {} srv={} ray={} url={}", response.status().as_u16(), srv, ray, target));
+                }
                 return Ok(response);
             }
         }
@@ -728,11 +749,15 @@ impl Network {
                     .ok_or_else(|| PluginError::invalid("不支持该字符集"))?;
                 let (text, _, _) = enc.decode(&resp.bytes);
                 if v["responseType"] == "json" {
-                    Transfer::from_json(serde_json::from_str(&text).map_err(|_| {
-                        let mut error = PluginError::new("UPSTREAM_CHANGED", "响应不是合法 JSON");
-                        error.details = Some(json!({"status":meta["status"]}));
-                        error
-                    })?)
+                    match serde_json::from_str(&text) {
+                        Ok(parsed) => Transfer::from_json(parsed),
+                        Err(_) if !resp.status.is_success() => Transfer::String(text.into_owned()),
+                        Err(_) => {
+                            let mut error = PluginError::new("UPSTREAM_CHANGED", "响应不是合法 JSON");
+                            error.details = Some(json!({"status":meta["status"]}));
+                            return Err(error);
+                        }
+                    }
                 } else {
                     Transfer::String(text.into_owned())
                 }

@@ -30,7 +30,7 @@ const MAX_RESOURCE: usize = 8 * 1024 * 1024;
 static MEDIA_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
     once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(6)));
 static IMAGE_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
-    once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(2)));
+    once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(12)));
 mod preload;
 mod refresh;
 mod subtitles;
@@ -163,6 +163,7 @@ impl MediaSessions {
                         "/hpp/:session/:resource",
                         get(serve_resource).head(serve_resource).options(preflight),
                     )
+                    .route("/yellowfruit.conf", get(serve_proxy_conf))
                     .with_state(weak);
                 tokio::spawn(async move {
                     let _ = axum::serve(listener, router)
@@ -332,7 +333,7 @@ impl PluginManager {
             urls.push(format!("{base}/hpp/{id}/{index}"));
         }
         let mut all = self.sessions.sessions.lock().unwrap();
-        if all.len() >= 64 {
+        if all.len() >= 1500 {
             return Err(PluginError::new("RATE_LIMITED", "媒体会话数量超限"));
         }
         all.insert(id.clone(), session);
@@ -687,7 +688,7 @@ impl PluginManager {
         playback["subtitles"] = json!(subtitles);
         playback.as_object_mut().unwrap().remove("streams");
         let mut all = self.sessions.sessions.lock().unwrap();
-        if replacement.is_none() && all.len() >= 64 {
+        if replacement.is_none() && all.len() >= 1500 {
             return Err(PluginError::new(
                 "RATE_LIMITED",
                 "媒体会话数量超限，请关闭闲置播放",
@@ -723,6 +724,20 @@ impl PluginManager {
         Ok(prepared)
     }
 }
+async fn serve_proxy_conf() -> Response<Body> {
+    cors(
+        Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "application/octet-stream")
+            .header(
+                "content-disposition",
+                "attachment; filename=\"yellowfruit.conf\"",
+            )
+            .body(Body::from(include_str!("../../../../src/plugins/yellowfruit.conf")))
+            .unwrap(),
+    )
+}
+
 async fn preflight() -> Response<Body> {
     cors(Response::builder().status(204).body(Body::empty()).unwrap())
 }
@@ -820,6 +835,7 @@ async fn serve_resource(
     }
     .await;
     cors(result.unwrap_or_else(|e| {
+        crate::diag_log(&format!("media error [{}]: {}", e.code, e.message));
         Response::builder()
             .status(match e.code.as_str() {
                 "NOT_FOUND" => 404,
@@ -871,25 +887,61 @@ async fn proxy_upstream(
             }
         }
     }
-    let upstream = tokio::time::timeout(
-        Duration::from_secs(20),
-        network.request(
+    let max_attempts = if r.kind == "image" { 2 } else { 1 };
+    let mut upstream = None;
+    let mut last_err = None;
+    for attempt in 0..max_attempts {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        let req_fut = network.request(
             &r.url,
             if buffered {
                 Method::GET
             } else {
                 method.clone()
             },
-            headers,
+            headers.clone(),
             None,
             true,
             true,
             network::Queue::Media,
             &session.cancel,
-        ),
-    )
-    .await
-    .map_err(|_| PluginError::timeout())??;
+        );
+        match tokio::time::timeout(Duration::from_secs(20), req_fut).await {
+            Ok(Ok(resp)) => {
+                let st = resp.status().as_u16();
+                if st >= 400 {
+                    crate::diag_log(&format!("upstream HTTP {st} kind={} url={}", r.kind, r.url));
+                }
+                if attempt + 1 < max_attempts && matches!(st, 502 | 503 | 504) {
+                    continue;
+                }
+                upstream = Some(resp);
+                break;
+            }
+            Ok(Err(e)) => {
+                crate::diag_log(&format!("upstream err [{}] kind={} url={}: {}", e.code, r.kind, r.url, e.message));
+                if attempt + 1 < max_attempts && !session.cancel.is_cancelled() {
+                    last_err = Some(e);
+                    continue;
+                }
+                return Err(e);
+            }
+            Err(_) => {
+                crate::diag_log(&format!("upstream timeout kind={} url={}", r.kind, r.url));
+                if attempt + 1 < max_attempts && !session.cancel.is_cancelled() {
+                    last_err = Some(PluginError::timeout());
+                    continue;
+                }
+                return Err(PluginError::timeout());
+            }
+        }
+    }
+    let upstream = match upstream {
+        Some(resp) => resp,
+        None => return Err(last_err.unwrap_or_else(PluginError::timeout)),
+    };
     let status = upstream.status();
     let upstream_headers = upstream.headers().clone();
     let final_url = upstream.url().clone();

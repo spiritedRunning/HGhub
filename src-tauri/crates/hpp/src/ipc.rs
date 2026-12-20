@@ -33,6 +33,10 @@ pub async fn dispatch(
             serde_json::from_value(p.clone()).map_err(|_| PluginError::invalid("播放能力格式无效"))?
         ).await?}),
         "proxy.get" => crate::proxy::get(),
+        "proxy.conf.url" => json!({
+            "url": format!("{}/yellowfruit.conf", crate::media::MediaSessions::start(manager).await?)
+        }),
+        "diag.logs" => json!({ "logs": crate::recent_diag_logs() }),
         "proxy.set" => crate::proxy::set(text(p, "mode")?, p["url"].as_str().unwrap_or(""))
             .map_err(PluginError::invalid)?,
         "proxy.test" => crate::proxy::probe(

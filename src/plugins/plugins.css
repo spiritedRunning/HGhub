@@ -161,4 +161,7 @@
 .hpp-feed-entry{grid-template-columns:1fr}.hpp-feed-stage{max-width:440px;width:100%;margin:auto}.hpp-feed-stage .hpp-player-box{max-height:70vh}.hpp-feed-meta{padding:0}
 .hpp-setting{flex-wrap:wrap}
 .hpp-cards{grid-template-columns:repeat(auto-fill,minmax(125px,1fr))}}
+@keyframes hpp-progress-slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+.hpp-progress-track{position:relative;height:4px;border-radius:999px;background:var(--p-s3);overflow:hidden}
+.hpp-progress-fill{position:absolute;inset:0 auto 0 0;width:42%;border-radius:999px;background:var(--p-primary);animation:hpp-progress-slide 1.2s ease-in-out infinite}
 
