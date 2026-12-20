@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0d0e">
+<meta name="description" content="Yellow Fruit 跨平台视频播放器，了解功能、安装 Android 和 Windows 版，申请 iOS TestFlight 测试邀请。">
+<title>Yellow Fruit · 跨平台视频播放器</title>
+<link rel="icon" href="/fruit.svg">
+<link rel="preload" href="/summit.webp" as="image">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<main>
+<div class="hero" id="home">
+<header class="wrap">
+<a href="#home" class="brand"><img src="/fruit.svg" width="40" height="40" alt="">Yellow Fruit</a>
+<nav id="nav"><a href="#features" data-en="Features">功能亮点</a><a href="#install" data-en="Installation">安装指南</a><a href="#beta">TestFlight</a><a href="#faq" data-en="FAQ">常见问题</a></nav>
+<div class="tools"><button id="lang"><i data-icon="globe"></i><span data-en="简体中文">English</span></button><a class="cta small" href="#install"><i data-icon="download"></i><span data-en="Download">立即下载</span></a><button id="menu" aria-controls="nav" aria-expanded="false" aria-label="菜单 / Menu"><i data-icon="menu"></i></button></div>
+</header>
+<div class="wrap intro">
+<a class="badge" href="https://github.com/Minireel/HGhub/releases/tag/v0.0.11" target="_blank" rel="noopener"><b></b>v0.0.11 <span data-en="Release notes">版本更新</span><i data-icon="right"></i></a>
+<h1>Yellow <em>Fruit</em></h1>
+<h2 data-en="One player for all your sources.">一个播放器，连接你的影音世界。</h2>
+<p data-en="Search across sources, watch full screen and pick up where you left off. Build your own library with plugins you choose.">聚合搜索、沉浸播放、断点续看。<br>用你选择的插件，打造自己的私人片库。</p>
+<div class="actions"><a href="#install" class="cta"><i data-icon="download"></i><span data-en="Download app">下载应用</span></a><a class="cta glass" href="#beta"><i data-icon="plane"></i><span data-en="Join TestFlight">申请 TestFlight</span></a></div>
+<div class="platforms"><a href="#ios"><i data-icon="ios"></i>iOS</a><a href="#android"><i data-icon="android"></i>Android</a><a href="#windows"><i data-icon="windows"></i>Windows</a></div>
+</div>
+</div>
+<section class="wrap grid" id="features" aria-label="功能 / Features">
+<article><i data-icon="search"></i><h3 data-en="Search across sources">多源聚合搜索</h3><p data-en="Search once and compare results from all your enabled sources.">一次搜索，在多个已启用的来源中找到想看的内容。</p></article>
+<article><i data-icon="play"></i><h3 data-en="Immersive playback">沉浸式播放</h3><p data-en="Go full screen, swipe to seek and switch quality as you watch.">横屏全屏观看，滑动调节进度，按需切换线路与清晰度。</p></article>
+<article><i data-icon="library"></i><h3 data-en="Your library">私人片库</h3><p data-en="Save favorites, follow series and resume on the same device.">收藏影片、追更剧集，在本机从上次暂停的位置继续看。</p></article>
+<article><i data-icon="puzzle"></i><h3 data-en="Flexible plugins">插件扩展</h3><p data-en="Add trusted plugins from a file or URL and manage updates in one place.">通过文件或网址导入插件，在插件中心统一管理和更新。</p></article>
+</section>
+<section class="wrap block" id="install">
+<label class="eyebrow">GET STARTED</label>
+<h2 data-en="Install on your device">选择设备，开始安装</h2>
+<p data-en="Yellow Fruit uses HGhub builds. The app and installers are named HGhub.">Yellow Fruit 使用 HGhub 发布的客户端，安装包和应用名称显示为 HGhub。</p>
+<div class="panel">
+<div class="tabs"><a id="ios" href="#ios"><i data-icon="ios"></i>iOS</a><a id="android" href="#android"><i data-icon="android"></i>Android</a><a id="windows" href="#windows"><i data-icon="windows"></i>Windows</a></div>
+<div class="guide">
+<ol><li data-en="Install Apple’s TestFlight app from the App Store.">在 App Store 安装 Apple 的 TestFlight。</li><li data-en="Sign up below with an email address you check regularly.">在下方填写常用邮箱，登记测试意向。</li><li data-en="If invited, open the invitation on your device, accept it in TestFlight and tap Install.">收到邀请后，在设备上打开邮件，在 TestFlight 中接受邀请并点击「安装」。</li></ol>
+<a class="cta" href="https://apps.apple.com/app/testflight/id899247664" target="_blank" rel="noopener"><span data-en="Get TestFlight">获取 TestFlight</span><i data-icon="out"></i></a>
+</div>
+<div class="guide" hidden>
+<ol><li data-en="Open the release page and expand Assets.">打开版本发布页，展开 Assets 文件列表。</li><li data-en="Choose the APK for your processor. Most recent phones use arm64-v8a.">下载与设备架构匹配的 .apk 文件，大多数新款手机选 arm64-v8a。</li><li data-en="Open the file, confirm the source and follow the Android installation prompts.">打开下载的文件，确认来源后按 Android 系统提示完成安装。</li></ol>
+<a class="cta" href="https://github.com/Minireel/HGhub/releases/latest" target="_blank" rel="noopener"><span data-en="Find Android APKs">前往下载 APK</span><i data-icon="out"></i></a>
+</div>
+<div class="guide" hidden>
+<ol><li data-en="Open the release page and expand Assets.">打开版本发布页，展开 Assets 文件列表。</li><li data-en="For 64-bit Windows, download the .exe installer and run the setup wizard.">在 64 位 Windows 上下载 .exe 安装包，双击后按向导安装。</li><li data-en="For a portable copy, extract the _portable.zip archive and open HGhub.exe.">如需免安装，可改用 _portable.zip，解压后打开 HGhub.exe。</li></ol>
+<a class="cta" href="https://github.com/Minireel/HGhub/releases/latest" target="_blank" rel="noopener"><span data-en="Find Windows builds">前往下载 Windows 版</span><i data-icon="out"></i></a>
+</div>
+</div>
+</section>
+<section class="wrap beta" id="beta">
+<div><label class="eyebrow">iOS BETA</label><h2 data-en="Join the TestFlight waitlist">申请 TestFlight 邀请</h2><p data-en="Your email will only be used for iOS beta invitations. Joining the waitlist does not guarantee a spot.">邮箱仅用于 iOS 测试邀请。当前为候补登记，测试名额开放后再分批邀请。</p></div>
+<form method="post" action="/api/code">
+<div><input required type="email" name="email" autocomplete="email" maxlength="254" placeholder="输入邮箱地址" aria-label="邮箱 / Email"><button type="submit" class="cta" id="send">发送验证码</button></div>
+<div id="verify" hidden><input type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" name="code" autocomplete="one-time-code" aria-label="验证码 / Verification code" disabled><button type="submit" class="cta" id="join" data-en="Join waitlist">验证并登记</button></div>
+<output aria-live="polite"></output>
+</form>
+</section>
+<section class="wrap block" id="faq"><label class="eyebrow">FAQ</label><h2 data-en="Frequently asked questions">常见问题</h2>
+<details><summary data-en="Why is my library empty after installation?">安装后为什么没有内容？</summary><p data-en="No content sources are bundled. Open Plugin Center → Import &amp; Subscribe, choose a trusted plugin file or URL, then install and enable it. On mobile, find Plugin Center under Me.">应用不内置内容源。打开「插件中心 → 导入与订阅」，选择可信的插件文件或输入网址，安装并启用。移动端从「我的」进入插件中心。</p></details>
+<details><summary data-en="Do I need an account?">需要注册账号吗？</summary><p data-en="The player needs no account. Individual sources may require a separate sign-in. Favorites and watch history stay on this device.">播放器无需注册。部分内容源可能需要单独登录。收藏和观看记录保存在本机。</p></details>
+<details><summary data-en="Can I install the iOS IPA directly?">iOS 可以直接安装 IPA 吗？</summary><p data-en="The release includes an unsigned IPA that requires your own signing. iOS is still being tested. For TestFlight, wait for an invitation after signing up.">发布页中的 IPA 未签名，需自行签名才能安装。iOS 仍在测试中，使用 TestFlight 的用户请在登记后等待邀请。</p></details>
+</section>
+</main>
+<footer class="wrap"><a href="#home" class="brand"><img src="/fruit.svg" width="30" height="30" alt="">Yellow Fruit</a><a href="https://github.com/Minireel/HGhub">HGhub ↗</a><a href="#home" data-en="Back to top ↑">回到顶部 ↑</a></footer>
+</body></html>

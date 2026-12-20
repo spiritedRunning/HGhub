@@ -1,0 +1,6 @@
+{
+ "name":"yellow-fruit",
+ "private":true,
+ "engines":{"node":">=22.13"},
+ "scripts":{"start":"node --env-file-if-exists=.env server.mjs","test":"node --test test.mjs","export":"node server.mjs --export"}
+}
