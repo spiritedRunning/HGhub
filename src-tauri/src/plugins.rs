@@ -116,6 +116,11 @@ pub async fn hpp_manage(
                     include_str!("../builtin-plugins/huanguo-source.js"),
                 ),
                 (
+                    ".builtin-huangguo-v1",
+                    "builtin://huangguo.js",
+                    include_str!("../builtin-plugins/huangguo.js"),
+                ),
+                (
                     ".builtin-hanime-1.0.10",
                     "builtin://hanime.js",
                     include_str!("../builtin-plugins/hanime.js"),
@@ -144,6 +149,12 @@ pub async fn hpp_manage(
             for (marker_name, source, code) in BUILTIN_PLUGINS {
                 let marker = host.dir.join(marker_name);
                 if !marker.exists() {
+                    if *source == "builtin://huangguo.js"
+                        && manager.list().await.iter().any(|p| p.meta.id == "huangguo")
+                    {
+                        let _ = std::fs::write(&marker, b"1");
+                        continue;
+                    }
                     match manager
                         .import_code_mode(
                             (*code).to_string(),
